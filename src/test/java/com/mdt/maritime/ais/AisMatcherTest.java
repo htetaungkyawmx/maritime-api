@@ -119,6 +119,30 @@ class AisMatcherTest {
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(1L, Seen.NOT_SEEN), org.assertj.core.groups.Tuple.tuple(2L, Seen.NEAR_SHORE));
     }
 
+    @Test
+    void inSatelliteRadarTheShoreBandIsAsWideAsTheDetectorLeavesOut() {
+        // 600 m from land: the radar detector does not look there, a close-up does
+        Map<Long, List<AisReport>> tracks = Map.of(2L, List.of(report(2, 0, 1.2846, 104.09, 0.0, 0.0)));
+        com.mdt.maritime.common.LandMask north = (lat, lon) -> lat > 1.29;
+        assertThat(AisMatcher.match(PICTURE, List.of(), tracks, COVER, List.of(), north::isLand).ships())
+                .singleElement().extracting(AisMatcher.Ship::seen).isEqualTo(Seen.NEAR_SHORE);
+        Picture closeUp = new Picture(PICTURE.imageId(), T, 104.0, 1.2, 104.1, 1.3, false);
+        assertThat(AisMatcher.match(closeUp, List.of(), tracks, COVER, List.of(), north::isLand).ships())
+                .singleElement().extracting(AisMatcher.Ship::seen).isEqualTo(Seen.NOT_SEEN);
+    }
+
+    @Test
+    void anObjectNextToATugMayBeWhatItTows() {
+        AisReport tug = new AisReport(7, T, 1.25, 104.05, 4.0, 90.0, null, "ODIN", "tug");
+        Vessel tug1 = new Vessel(UUID.randomUUID(), 1.25, 104.0501);
+        Vessel barge = new Vessel(UUID.randomUUID(), 1.2475, 104.05);
+        var result = AisMatcher.match(PICTURE, List.of(tug1, barge), Map.of(7L, List.of(tug)), COVER, List.of(), (lat, lon) -> false);
+
+        assertThat(result.vessels()).filteredOn(v -> v.verdict() == Verdict.DARK).singleElement()
+                .satisfies(v -> assertThat(v.explanation()).contains("ODIN (MMSI 7), a tug, was 280 m away")
+                        .contains("may be a barge or ship that the tug tows or pushes"));
+    }
+
     /** The demo picture with its AIS file: two ships report themselves, the small one by the slick does not. */
     @Test
     void theDemoSceneHasOneDarkVesselByTheSlick() throws Exception {

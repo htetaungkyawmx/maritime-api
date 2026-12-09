@@ -1,5 +1,6 @@
 package com.mdt.maritime.ais;
 
+import com.mdt.maritime.common.Errors;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.Principal;
@@ -21,13 +22,27 @@ import org.springframework.web.multipart.MultipartFile;
 class AisController {
 
     private final AisService ais;
+    private final DanishAis danish;
 
     /** Loads AIS ship positions from a CSV file, then checks the pictures they reach for dark vessels. */
     @PostMapping(path = "/api/v1/ais", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<AisImportResponse> load(@RequestParam MultipartFile file, Principal user) throws IOException {
-        try (InputStream in = file.getInputStream()) {
-            return ResponseEntity.status(HttpStatus.CREATED).body(ais.load(file.getOriginalFilename(), in, user.getName()));
+        String name = file.getOriginalFilename();
+        try (InputStream raw = file.getInputStream();
+             InputStream in = AisFiles.isZip(name) ? AisFiles.firstCsv(raw) : raw) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(ais.load(name, in, user.getName()));
+        } catch (AisCsv.Unreadable e) {
+            throw Errors.badRequest(e.getMessage());
         }
+    }
+
+    /**
+     * Fetches real AIS for a picture in Danish waters from the Danish Maritime Authority, keeping only the positions
+     * near the picture within an hour of it. Downloads about 600 MB per day file, so this takes a few minutes.
+     */
+    @PostMapping("/api/v1/images/{id}/ais/danish")
+    ResponseEntity<List<AisImportResponse>> loadDanish(@PathVariable UUID id, Principal user) throws IOException {
+        return ResponseEntity.status(HttpStatus.CREATED).body(danish.loadFor(id, user.getName()));
     }
 
     @GetMapping("/api/v1/ais")

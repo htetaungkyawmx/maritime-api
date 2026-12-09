@@ -5,6 +5,7 @@ import com.mdt.maritime.ai.RuleBasedDetector.Scene;
 import com.mdt.maritime.common.FileStorage;
 import com.mdt.maritime.common.LandMask;
 import com.mdt.maritime.image.SatelliteImage;
+import com.mdt.maritime.image.Sensor;
 import java.awt.image.BufferedImage;
 import java.awt.image.Raster;
 import java.io.IOException;
@@ -97,7 +98,20 @@ class RuleBasedAiEngine implements AiEngine {
         BufferedImage picture = read(files.path(image.getStoredPath()), MAX_SIDE);
         Scene scene = new Scene(brightness(picture), picture.getWidth(), picture.getHeight(),
                 image.getMinLon(), image.getMinLat(), image.getMaxLon(), image.getMaxLat());
+        if (isWideAreaRadar(image, scene)) {
+            List<Found> found = new ArrayList<>(SarShipDetector.find(scene, land));
+            found.addAll(RuleBasedDetector.slicks(scene, land));
+            return found;
+        }
         return RuleBasedDetector.find(scene, land);
+    }
+
+    /**
+     * Radar pictures from satellites such as Sentinel-1, with pixels of several metres: ships are found by
+     * comparing each pixel with the sea around it (CFAR). Close-ups and optical pictures use the general rules.
+     */
+    static boolean isWideAreaRadar(SatelliteImage image, Scene scene) {
+        return image.getSensor() == Sensor.SAR && scene.metresPerPixel() >= SarShipDetector.MIN_PIXEL_M;
     }
 
     /** The main object's length ÷ width, averaged over the reference pictures; null if none shows one clearly. */

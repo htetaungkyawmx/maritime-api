@@ -30,6 +30,11 @@ final class AisMatcher {
     /** Position errors of the picture and of GPS, the ship's own length, and where the AIS antenna sits on it. */
     static final double BASE_M = 250;
     static final double MAX_M = 3000;
+    /** Within this distance of the coast the detector does not look for ships: 300 m, or 800 m in satellite radar. */
+    static final double SHORE_M = 300;
+    static final double RADAR_SHORE_M = 800;
+    /** A tug this close may be towing or pushing the object. */
+    static final double TOW_M = 1000;
     /** Slant range ÷ satellite speed, typical of radar satellites: a ship moving 5 m/s toward it shows ~575 m off. */
     static final double RADAR_SECONDS = 115;
     static final double RADAR_MAX_M = 1000;
@@ -154,7 +159,8 @@ final class AisMatcher {
             }
             Pair p = best.values().stream().filter(x -> x.ship().mmsi() == s.mmsi()).findFirst().orElse(null);
             inside.add(p != null ? s.seen(p.vessel().detectionId(), Seen.MATCHED)
-                    : s.seen(null, nearShore(land, s.lat(), s.lon()) ? Seen.NEAR_SHORE : Seen.NOT_SEEN));
+                    : s.seen(null, nearShore(land, s.lat(), s.lon(), picture.radar() ? RADAR_SHORE_M : SHORE_M)
+                            ? Seen.NEAR_SHORE : Seen.NOT_SEEN));
         }
         inside.sort(Comparator.comparing(Ship::mmsi));
 
@@ -174,9 +180,15 @@ final class AisMatcher {
         ships.stream()
                 .min(Comparator.comparingDouble(s -> metres(v.lat(), v.lon(), s.lat(), s.lon())))
                 .ifPresentOrElse(
-                        s -> why.append("; the nearest, %s, was %s away%s.".formatted(s.called(),
-                                distance(metres(v.lat(), v.lon(), s.lat(), s.lon())),
-                                taken.contains(s.mmsi()) ? " and matches another ship in the picture" : "")),
+                        s -> {
+                            double m = metres(v.lat(), v.lon(), s.lat(), s.lon());
+                            why.append("; the nearest, %s, was %s away%s.".formatted(s.called(), distance(m),
+                                    taken.contains(s.mmsi()) ? " and matches another ship in the picture" : ""));
+                            if (m <= TOW_M && s.type() != null && (s.type().equals("tug") || s.type().equals("towing vessel"))) {
+                                why.append(" It may be a barge or ship that the %s tows or pushes, which need not carry AIS."
+                                        .formatted(s.type()));
+                            }
+                        },
                         () -> why.append("; none reported nearby."));
         why.append(" Ships turn AIS off to hide illegal fishing, smuggling or oil dumping. Small boats may not have to"
                 + " carry it, and a transmitter can fail.");
@@ -262,12 +274,21 @@ final class AisMatcher {
                 round(tolerance), null, null);
     }
 
-    /** On land, or within 300 m of it: in port or along the shore, where the detector does not look. */
-    private static boolean nearShore(LandMask land, double lat, double lon) {
-        double step = 300 / M_PER_DEG;
-        double stepLon = step / Math.cos(Math.toRadians(lat));
-        return land.isLand(lat, lon) || land.isLand(lat + step, lon) || land.isLand(lat - step, lon)
-                || land.isLand(lat, lon + stepLon) || land.isLand(lat, lon - stepLon);
+    /** On land, or within {@code metres} of it: in port or along the shore, where the detector does not look. */
+    private static boolean nearShore(LandMask land, double lat, double lon, double metres) {
+        if (land.isLand(lat, lon)) {
+            return true;
+        }
+        for (double r = Math.min(300, metres); r <= metres; r += 250) {
+            for (int bearing = 0; bearing < 360; bearing += 45) {
+                double dLat = r * Math.cos(Math.toRadians(bearing)) / M_PER_DEG;
+                double dLon = r * Math.sin(Math.toRadians(bearing)) / (M_PER_DEG * Math.cos(Math.toRadians(lat)));
+                if (land.isLand(lat + dLat, lon + dLon)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static double metres(double lat1, double lon1, double lat2, double lon2) {

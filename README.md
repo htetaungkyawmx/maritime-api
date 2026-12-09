@@ -1,14 +1,38 @@
 # Maritime API
 
-ဂြိုဟ်တုပုံထဲက အရာဝတ္ထုတွေကို ရှာပြီး ရလဒ်ကို dashboard ဆီ ပို့ပေးတဲ့ backend ပါ။
+The backend of the maritime safety dashboard. It brings in real satellite radar pictures, finds ships and hazards
+in them, checks every ship against AIS to flag ships that do not report themselves, predicts where objects drift,
+and raises alerts.
 
-> **Detection က AI model မဟုတ်သေးပါ။** `rules-v1` က ပုံထဲမှာ ပင်လယ်ထက် အများကြီးလင်းတဲ့အရာကို object၊
-> အများကြီးမှောင်တဲ့ အကွက်ကြီးကို ဆီဖိတ်မှုလို့ ယူပြီး၊ အရွယ်အစားနဲ့ ပုံသဏ္ဌာန်ကနေ အမျိုးအစားကို ခန့်မှန်းတာပါ။
-> Drift ကလည်း ရိုးရှင်းတဲ့ တွက်နည်းပါ။ တကယ့်ကယ်ဆယ်ရေးမှာ မသုံးရပါဘူး။
+> **Not a trained AI model yet.** Ships in satellite radar are found with CFAR, the standard method in operational
+> ship detection; other objects and oil slicks are found with rules on brightness, size and shape. Drift uses a
+> simple wind-and-current model. Check results before acting on them, and do not use this for real rescue
+> decisions until it has been validated.
 
-## Run နည်း
+## Real data it uses
 
-လိုအပ်တာ: Java 21, Maven, PostgreSQL
+| Data | Source | Notes |
+|---|---|---|
+| Radar pictures | Sentinel-1 (Copernicus, ESA), terrain-corrected (RTC), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/sentinel-1-rtc) | Free, no account. 10 m pixels, through cloud, day and night. Each place every few days, about a day after it is taken. Credit: "Contains modified Copernicus Sentinel data [year]". |
+| AIS ship positions | [Danish Maritime Authority](https://www.dma.dk/safety-at-sea/navigational-information/ais-data) ([files](http://aisdata.ais.dk/)) | Free, Danish waters only. One ZIP per day, about 600 MB. Fetched for one picture at a time; only ships near it are kept. |
+| AIS ship positions | Your own CSV or ZIP | NOAA MarineCadastre and Danish files work as they are. For other places, from your AIS provider. |
+| Wind, waves, currents | [Open-Meteo](https://open-meteo.com/) | CC BY 4.0. The free service is for non-commercial use only. |
+| Coastline | The earth-lands-500m map of the geo-maps project, packed by [tools/build_coastline.py](tools/build_coastline.py) | About 500 m accurate: harbours and piers are often missing. |
+
+### What it found on real pictures
+
+Single checks, not a validation:
+
+- **Singapore Strait off Changi, 8 Dec 2026 11:24 UTC** (Sentinel-1D, 22 km × 18 km): 169 objects, almost all of them
+  ships at anchor or in the traffic lanes. There is no free AIS history for Singapore, so they could not be checked.
+- **Skagen, Denmark, 6 Dec 2026 16:53 UTC** (Sentinel-1D, 24 km × 22 km), with the Danish authority's AIS for that hour:
+  26 ships found, and 8 smaller returns. All 11 large, bright ones (28 dB or more above the sea) matched an AIS ship, 30 to 440 m from its
+  reported position. Of the 15 fainter ones, 6 matched and 9 did not: small boats that need not carry AIS, a barge
+  next to a tug, objects in Skagen harbour, or false alarms. That is what operators review.
+
+## Run
+
+Needs Java 21, Maven and PostgreSQL.
 
 ```bash
 createdb maritime
@@ -18,24 +42,24 @@ createdb maritime
 mvn spring-boot:run
 ```
 
-Table တွေကို ပထမဆုံး run တဲ့အခါ အလိုအလျောက် ဆောက်ပေးပါတယ်။
-API စာရင်းကို <http://localhost:8080/swagger-ui.html> မှာ ကြည့်လို့ရပါတယ်။ စမ်းဖို့ dashboard မှာ အရင် login ဝင်ထားရပါမယ်။
+The first run creates the tables. The API is listed at <http://localhost:8080/swagger-ui.html>; sign in to the
+dashboard first to try it there.
 
-## Login
+## Sign in
 
-Database အသစ်မှာ `root` ဆိုတဲ့ အကောင့်တစ်ခု အလိုအလျောက်ဆောက်ပြီး ကျပန်း password ကို `data/first-login.txt` ထဲ ရေးပေးပါတယ်။
+A new database gets one account, `root`, with a random password written to `data/first-login.txt`.
 
-| Endpoint | အလုပ် |
+| Endpoint | What it does |
 |---|---|
-| `POST /auth/login` | `username`, `password` (form) နဲ့ဝင် |
-| `GET /auth/me` | အခု ဝင်ထားတဲ့သူ |
-| `POST /auth/logout` | ထွက် |
+| `POST /auth/login` | Signs in with `username` and `password` (form) |
+| `GET /auth/me` | Who is signed in |
+| `POST /auth/logout` | Signs out |
 
-`POST` နဲ့ `PATCH` အားလုံးမှာ `XSRF-TOKEN` cookie ရဲ့တန်ဖိုးကို `X-XSRF-TOKEN` header နဲ့ ပြန်ပို့ရပါမယ်။
+Every `POST` and `PATCH` must send the value of the `XSRF-TOKEN` cookie back in an `X-XSRF-TOKEN` header.
 
-## Test
+## Tests
 
-Test တွေက table အားလုံးကို ဖျက်တာမို့ database သီးသန့် သုံးပါတယ်။
+The tests empty every table, so they use a database of their own. They never call outside services.
 
 ```bash
 createdb maritime_test
@@ -45,116 +69,152 @@ createdb maritime_test
 mvn test
 ```
 
-## အလုပ်လုပ်ပုံ
+## How it works
 
-1. `POST /images` နဲ့ ပုံတင်
-2. `POST /jobs` နဲ့ AI ကို စစ်ခိုင်း (`job id` ချက်ချင်းပြန်ရ)
-3. `GET /jobs/{id}` ကို `SUCCEEDED` ဖြစ်တဲ့အထိ ခဏခဏမေး
-4. `GET /detections?jobId=...` နဲ့ ရလဒ်ယူ
+1. Find pictures of an area: `GET /sentinel/scenes?bbox=minLon,minLat,maxLon,maxLat&days=14`
+2. Bring one in: `POST /sentinel/imports` with `{"sceneId", "minLon", "minLat", "maxLon", "maxLat"}`. The area is cut
+   out at 10 m per pixel, at most 20 km across. Or upload your own picture with `POST /images`.
+3. Analyse it: `POST /jobs` with `{"imageId"}` returns a job at once; ask `GET /jobs/{id}` until it is `SUCCEEDED`.
+4. Get the results: `GET /detections?imageId=...`
+5. Check the ships against AIS: in Danish waters `POST /images/{id}/ais/danish`; anywhere else upload a file with
+   `POST /ais`. Then `GET /images/{id}/ais`. Ships with no AIS raise alerts.
 
 ## API
 
-အားလုံးရဲ့ရှေ့မှာ `/api/v1` ပါပါတယ်။
+Every path starts with `/api/v1`.
 
-| Endpoint | အလုပ် |
+| Endpoint | What it does |
 |---|---|
-| `POST /images` | ပုံတင် (tif, png, jpg) |
-| `GET /images`, `GET /images/{id}` | ပုံအချက်အလက် |
-| `GET /images/{id}/preview` | မြေပုံပေါ်တင်ဖို့ ပုံသေး (PNG) |
-| `POST /jobs` | ပုံကို AI နဲ့စစ် |
-| `GET /jobs/{id}` | ပြီး/မပြီးနဲ့ ကြာချိန် |
-| `POST /searches` | စာ ဒါမှမဟုတ် နမူနာပုံ (၅ ပုံအထိ) နဲ့ရှာ |
-| `GET /detections` | ရလဒ်တွေ (GeoJSON) |
-| `GET /detections/{id}` | ရလဒ်တစ်ခု |
-| `PATCH /detections/{id}` | Operator က `CONFIRMED` / `REJECTED` သတ်မှတ် |
-| `POST /detections/{id}/drift` | မျောမယ့်လမ်းကြောင်းတွက် (၇၂ နာရီအထိ) |
-| `GET /detections/{id}/drift` | အရင်တွက်ထားတာတွေ |
-| `GET /detections/{id}/sea?at=now` | Object နေရာက လေ၊ လှိုင်း၊ ရေစီး၊ ရေ/လေ အပူချိန်၊ visibility (Open-Meteo; မူလက ပုံရိုက်ချိန်; ၃၀ မိနစ် cache) |
-| `GET /detections/{id}/closeup?size=320&color=ff7a3d` | Object တစ်ဝိုက်က ဂြိုဟ်တုပုံကို ဖြတ်ပြီး ချဲ့ထားတဲ့ PNG (ထောင့်အမှတ်အသား + scale bar ပါ) |
-| `POST /ais` | AIS သင်္ဘောတည်နေရာ CSV (`file`) ကို load လုပ်ပြီး ရောက်တဲ့ပုံတွေကို dark vessel စစ် |
-| `GET /ais` | Load လုပ်ထားတဲ့ AIS ဖိုင်တွေ |
-| `GET /images/{id}/ais` | ပုံထဲက သင်္ဘောတစ်စီးချင်း AIS နဲ့ ကိုက်/မကိုက် (`MATCHED`, `DARK`, `NO_AIS_DATA`) နဲ့ ပုံထဲက AIS သင်္ဘောတွေ |
-| `GET /alerts` | သတိပေးချက်တွေ (`kind`: `HAZARD` ဒါမှမဟုတ် `DARK_VESSEL`) |
-| `POST /alerts/{id}/ack` | သတိပေးချက်ကို လက်ခံကြောင်း မှတ် |
-| `GET /reports/{imageId}` | ပုံတစ်ပုံရဲ့ အစီရင်ခံစာ |
-| `GET /metrics` | ကြာချိန်နဲ့ false-alarm rate |
+| `GET /sentinel/scenes?bbox=&days=` | Sentinel-1 pictures of the area from the last `days` days (1 to 60), newest first, with how much of the area each covers |
+| `POST /sentinel/imports` | Cuts the area out of one picture and adds it as an image |
+| `POST /images` | Uploads a picture (GeoTIFF, PNG, JPG) |
+| `GET /images`, `GET /images/{id}` | Pictures |
+| `GET /images/{id}/preview` | A small PNG to lay on the map; radar is shown in decibels |
+| `POST /jobs` | Analyses a picture |
+| `GET /jobs/{id}` | Whether a job is done, and how long it took |
+| `POST /searches` | Searches a picture by text or by example pictures (up to 5) |
+| `GET /detections` | Results as GeoJSON |
+| `GET /detections/{id}` | One result |
+| `PATCH /detections/{id}` | An operator marks a result `CONFIRMED` or `REJECTED` |
+| `POST /detections/{id}/drift` | Predicts where the object drifts, up to 72 hours |
+| `GET /detections/{id}/drift` | Earlier predictions |
+| `GET /detections/{id}/sea?at=now` | Wind, waves, current, water and air temperature and visibility at the object (Open-Meteo; by default at the time the picture was taken; cached 30 minutes) |
+| `GET /detections/{id}/closeup?size=320&color=ff7a3d` | The picture around the object, enlarged, with corner marks and a scale bar (PNG) |
+| `POST /ais` | Loads AIS positions from a CSV or ZIP (`file`), then checks the pictures they reach for dark vessels |
+| `POST /images/{id}/ais/danish` | Fetches the Danish Maritime Authority's AIS for the hour around the picture; takes a few minutes |
+| `GET /ais` | AIS files loaded |
+| `GET /images/{id}/ais` | Each ship in the picture with its AIS verdict (`MATCHED`, `DARK`, `NO_AIS_DATA`), and the AIS ships in the picture |
+| `GET /alerts` | Alerts (`kind`: `HAZARD` or `DARK_VESSEL`) |
+| `POST /alerts/{id}/ack` | Marks an alert as seen |
+| `GET /reports/{imageId}` | A report on one picture |
+| `GET /metrics` | Processing times and false-alarm rate |
 
-သတိပေးချက် ချက်ချင်းရဖို့ WebSocket: `ws://localhost:8080/ws/alerts`
+Alerts as they happen: WebSocket at `ws://localhost:8080/ws/alerts`
 
-`GET /detections` filter များ: `bbox=minLon,minLat,maxLon,maxLat`၊ `lat`+`lon`+`radiusKm`၊
-`label`၊ `minConfidence`၊ `status`၊ `jobId`၊ `imageId`၊ `from`၊ `to`၊ `limit`
+`GET /detections` filters: `bbox=minLon,minLat,maxLon,maxLat`, `lat` + `lon` + `radiusKm`, `label`,
+`minConfidence`, `status`, `jobId`, `imageId`, `from`, `to`, `limit`
 
-**သတိ:** GeoJSON ရဲ့ coordinates က `[lon, lat]` အစီအစဉ်ပါ။ လေက **လာရာ**ဘက် (`windFromDeg`)၊
-ရေစီးက **သွားရာ**ဘက် (`currentTowardDeg`) ပါ။
-
-`POST /detections/{id}/drift` မှာ `{"hours": 24}` ပဲပို့ရင် လေနဲ့ ရေစီးကို [Open-Meteo](https://open-meteo.com/) ကနေ
-နာရီအလိုက် ယူပါတယ်။ စတွေ့တဲ့နေရာက data နဲ့ အရင်တွက်ပြီး၊ လမ်းကြောင်းပေါ်က 8 km တစ်ခါ နေရာတွေအတွက်
-data ထပ်ယူပြီး ပြန်တွက်ပါတယ် (အများဆုံး ၄ ကြိမ်)။ လေ/ရေစီး တန်ဖိုး ၄ ခုလုံး ထည့်ပို့ရင်တော့ အဲဒါကိုပဲ အမြဲတမ်းတူတယ်လို့ယူပြီး တွက်ပါတယ်။
-ဘယ်ကရတဲ့ data လဲဆိုတာ `conditionsSource` မှာ ပါပါတယ်။ Open-Meteo မရရင် `503` ပြန်ပါတယ်။
-
-လမ်းကြောင်းတစ်ကြောင်းတည်း မဟုတ်ဘဲ ဖြစ်နိုင်ခြေကိုလည်း တွက်ပါတယ် ([DriftEnsemble](src/main/java/com/mdt/maritime/drift/DriftEnsemble.java))။
-လေ၊ ရေစီး၊ leeway နဲ့ စနေရာကို အမှားဖြစ်နိုင်တဲ့ပမာဏအတွင်း ပြောင်းပြီး ၅၀၀ ကြိမ် run ပါတယ်။ နာရီတိုင်းအတွက်
-run တွေရဲ့ **50% / 90% ပါတဲ့ အသေးဆုံးဧရိယာ** (`spread.hours[].zone50/zone90`၊ km²) နဲ့ ကမ်းရောက်တဲ့ run ရာခိုင်နှုန်းကို
-ပြန်ပေးပါတယ်။ Dashboard မှာ cloud အဖြစ် ပြပြီး ▶ ×1 ×2 ×4 နဲ့ play လို့ရပါတယ်။ အမှားပမာဏတွေက ခန့်မှန်းချက်သာ ဖြစ်ပြီး
-(ခရီးအကွာအဝေးရဲ့ ~15%) တကယ့် drift data နဲ့ မညှိရသေးပါဘူး။ Report ထဲမှာတော့ `spread` မပါပါဘူး (ဖိုင်ကြီးလို့ပါ)။
+**Note:** GeoJSON coordinates are `[lon, lat]`. Wind is the direction it comes **from** (`windFromDeg`); current
+is the direction it flows **toward** (`currentTowardDeg`).
 
 ## Detection
 
-| `AI_ENGINE` | ဘာလုပ်လဲ |
+| `AI_ENGINE` | What it does |
 |---|---|
-| `rules` (မူလ) | [RuleBasedDetector](src/main/java/com/mdt/maritime/ai/RuleBasedDetector.java): လင်းတဲ့ object နဲ့ မှောင်တဲ့ ဆီဖိတ်မှုကို ရှာတယ် |
-| `mock` | ကျပန်းနေရာမှာ ရလဒ်အတုတွေ ထုတ်တယ် (test အတွက်) |
+| `rules` (default) | Satellite radar: [SarShipDetector](src/main/java/com/mdt/maritime/ai/SarShipDetector.java). Close-ups and optical pictures: [RuleBasedDetector](src/main/java/com/mdt/maritime/ai/RuleBasedDetector.java). |
+| `mock` | Random results, for tests |
 
-အမျိုးအစား ခွဲပုံ (pixel တစ်ခု 5 m ထက် သေးမှ):
+**Satellite radar** (sensor `SAR`, pixels of 5 m or more, such as Sentinel-1):
 
-| အရှည် | အရှည် ÷ အနံ | အမျိုးအစား |
+- Each pixel is compared, in decibels, with the sea in a ring 300 to 900 m around it (CFAR). It is a ship candidate
+  if it is at least 5 standard deviations and 9 dB brighter. A single pixel must be 15 dB brighter. Comparing with
+  the sea close by means that wind, rain and the radar's viewing angle, which change the sea's brightness across a
+  picture, do not matter.
+- Land and 800 m along the coast are left out: coasts, harbours and piers are bright in radar too.
+- Bright ships smear into a cross of sidelobes. A return 13 dB fainter than a ship within 1.2 km of it is taken as
+  that ship's sidelobe.
+- Size is measured on the pixels within 15 dB of the brightest, less the radar's 20 m blur.
+- 15 m long or more: `vessel`. Smaller: `unknown_object` (a small boat, a buoy or something else too small to tell
+  apart), at most 65% confidence, below the 70% alert level.
+- Confidence grows with brightness: 55% at 9 dB above the sea, 97% at 25 dB or more.
+- Dark, smooth patches of 0.02 km² or more, 5 standard deviations darker than the sea: `oil_spill`. Calm water in
+  low wind looks the same.
+
+**Close-ups** (pixels under 5 m, or optical pictures): bright objects are sorted by size and shape:
+
+| Length | Length ÷ width | Label |
 |---|---|---|
-| 8 m အထိ | 2.5 အောက် | `life_raft` |
-| 20 m အထိ | 2.5 နဲ့အထက် | `container` |
-| 25 m အထိ | 2.5 အောက် | `capsized_boat` |
-| 25 m ကျော် | 3 နဲ့အထက် | `vessel` (alert မထုတ်ပါ) |
-| ကျန်တာ | | `unknown_object` |
-| 0.02 km² ထက်ကြီးတဲ့ မှောင်တဲ့အကွက် | | `oil_spill` |
+| Up to 8 m | Under 2.5 | `life_raft` |
+| Up to 20 m | 2.5 or more | `container` |
+| Up to 25 m | Under 2.5 | `capsized_boat` |
+| Over 25 m | 3 or more | `vessel` (no alert) |
+| Anything else | | `unknown_object` |
+| Dark patch over 0.02 km² | | `oil_spill` |
 
-Sentinel-1 လို 10 m pixel ပုံတွေမှာ object သေးသေးလေးတွေရဲ့ ပုံသဏ္ဌာန်ကို မခွဲနိုင်လို့ `unknown_object` လို့ပဲ ပြပါတယ်။
+[DemoScene.java](src/test/java/com/mdt/maritime/ai/DemoScene.java) makes a synthetic close-up with each kind of
+object, for the tests.
 
-**Demo ပုံ** `samples/demo-scene.tif` နဲ့ သူ့ AIS ဖိုင် `samples/demo-ais.csv` ကို [DemoScene.java](src/test/java/com/mdt/maritime/ai/DemoScene.java) က ထုတ်ပါတယ်။
-3 m pixel radar ပုံအတု ဖြစ်ပြီး life raft ၂ ခု၊ container၊ မှောက်နေတဲ့လှေ၊ သင်္ဘော ၃ စီး၊ အမည်မသိ object နဲ့ ဆီဖိတ်မှု ပါပါတယ်။
-ပုံကို **Captured at = 2026-12-09 02:30 UTC**၊ Sensor = SAR နဲ့ တင်ပြီး AIS ဖိုင်ကို load လုပ်ရင် သင်္ဘော ၂ စီးက AIS နဲ့ ကိုက်ပြီး
-ဆီဖိတ်မှုဘေးက သင်္ဘောငယ်က dark vessel အဖြစ် ပေါ်ပါတယ်။ ပုံဘယ်ဘက်က "DEMO PACIFIC" ကတော့ AIS က ရှိတယ်ပြောပေမယ့် ပုံထဲမှာ မရှိတဲ့ သင်္ဘောပါ။
+**To plug in a trained model**, write a class that implements
+[AiEngine.java](src/main/java/com/mdt/maritime/ai/AiEngine.java), for example one that calls a Python service over
+HTTP. Nothing else needs to change.
 
-## Dark vessel (AIS)
+## Dark vessels (AIS)
 
-သင်္ဘောတွေက ကိုယ့်တည်နေရာကို AIS နဲ့ ထုတ်လွှင့်ပါတယ်။ [AisMatcher.java](src/main/java/com/mdt/maritime/ais/AisMatcher.java) က
-ပုံထဲက `vessel` တစ်စီးချင်းကို ပုံရိုက်ချိန်မှာ AIS သင်္ဘောတွေရှိတဲ့နေရာနဲ့ တိုက်စစ်ပါတယ်:
+Ships broadcast their position over AIS. [AisMatcher.java](src/main/java/com/mdt/maritime/ais/AisMatcher.java) checks
+each `vessel` in a picture against where the AIS ships were when the picture was taken:
 
-- AIS report တွေ (ပုံရိုက်ချိန် ±၆၀ မိနစ်) ကနေ ပုံရိုက်ချိန်မှာ သင်္ဘောရှိမယ့်နေရာကို တွက်ပါတယ်: report နှစ်ခုကြားဆို interpolate၊ တစ်ဖက်ပဲရှိရင် speed/course နဲ့ ရှေ့/နောက် ရွှေ့ပါတယ်။
-- ဘယ်လောက်ဝေးရင် "တူတယ်" ပြောမလဲဆိုတာ မှန်းရတာ များလေ ကျယ်လေပါ: အခြေခံ 250 m + ခန့်မှန်းရတဲ့ အကွာအဝေး ၁၀–၁၅% + radar ပုံဆိုရင် ရွေ့နေတဲ့သင်္ဘော Doppler ကြောင့် နေရာလွဲတာ (115 s × speed, 1 km အထိ)။ 3 km ထက် မကျော်ပါ။
-- AIS သင်္ဘောတစ်စီးက ပုံထဲက သင်္ဘောတစ်စီးနဲ့ပဲ တွဲပါတယ် (အနီးဆုံး အရင်)။
-- မတွဲရတဲ့ သင်္ဘောက `DARK` ဖြစ်ပြီး MEDIUM alert တစ်ခုပဲ ထုတ်ပါတယ်။ ဆီဖိတ်မှုနဲ့ 5 km အတွင်းဆို ရှင်းပြချက်မှာ ထည့်ပြောပါတယ်။
-- အဲဒီနေရာ/အချိန်အတွက် AIS data မရှိရင် `NO_AIS_DATA` ပါ (dark လို့ မပြောပါ)။
-- AIS က ပုံထဲမှာ ရှိတယ်ပြောပေမယ့် ပုံထဲမှာ မတွေ့တဲ့ သင်္ဘောတွေကိုလည်း ပြပါတယ် (`NOT_SEEN`: AIS လိမ်တာ ဖြစ်နိုင်၊ ကမ်းနားဆို `NEAR_SHORE`)။
+- From AIS reports up to 60 minutes either side, it works out where each ship was at that moment: between two
+  reports it interpolates; with a report on one side only, it moves the ship on or back by its speed and course.
+- How close is close enough grows with how much is guessed: 250 m, plus 10 to 15% of the distance estimated, plus,
+  in radar, the shift that a moving ship's Doppler effect causes (115 s × speed, at most 1 km). Never more than 3 km.
+- Each AIS ship explains one ship in the picture, the nearest first.
+- A ship with no AIS ship close enough is `DARK` and raises one MEDIUM alert. The explanation names the nearest AIS
+  ship, says when that is a tug that may be towing it, and names an oil slick within 5 km.
+- With no AIS data for the place and time, the verdict is `NO_AIS_DATA`: nothing is called dark.
+- AIS ships that should be in the picture but are not found are listed too: `NOT_SEEN` (the AIS may be false), or
+  `NEAR_SHORE` where the detector does not look (800 m from the coast in satellite radar, 300 m in close-ups).
 
-AIS CSV ဖိုင်မှာ MMSI၊ အချိန်၊ latitude၊ longitude column လိုပါတယ်။ NOAA MarineCadastre နဲ့ Danish Maritime Authority ဖိုင်တွေကို
-ဒီအတိုင်း သုံးလို့ရပါတယ်။ Zone မပါတဲ့ အချိန်ကို UTC လို့ ယူပါတယ်။ ပုံ analyse ပြီးတိုင်းနဲ့ AIS ဖိုင်အသစ် load လုပ်တိုင်း အလိုအလျောက် စစ်ပါတယ်။
+AIS files need MMSI, time, latitude and longitude columns. Times without a zone are read as UTC. Only ships are
+kept: aids to navigation, search and rescue aircraft, distress beacons and coast stations are left out. Pictures are
+checked again after every analysis and every AIS load.
 
-**AI model အစစ် ချိတ်တဲ့အခါ** [AiEngine.java](src/main/java/com/mdt/maritime/ai/AiEngine.java) ကို implement လုပ်တဲ့
-class အသစ်တစ်ခု (Python service ကို HTTP နဲ့ခေါ်မယ့်ဟာ) ရေးရုံပါပဲ။ တခြား code ပြင်စရာမလိုပါဘူး။
+**Danish AIS** (`POST /images/{id}/ais/danish`): the authority's day file is read as it downloads, and only positions
+within 0.2° of the picture and an hour of it are kept; nothing else is stored. A picture near midnight reads both
+days. The import counts as covering that whole area and hour, so a ship with no AIS there is dark, not unknown.
 
-## အများသုံး server ပေါ် မတင်ခင် လုပ်ရမှာ
+## Drift
 
-- **HTTPS မရှိသေးပါ။** ဒါကြောင့် ဒီစက်ကနေပဲ ဝင်လို့ရအောင် ပိတ်ထားပါတယ် (`SERVER_ADDRESS`)။
-- Password မှားရိုက်တာကို အကြိမ်အရေအတွက် မကန့်သတ်သေးပါ။ User အသစ်ထည့်တဲ့ screen လည်း မရှိသေးပါ။
-- Drift က ကမ်းခြေရောက်ရင် ရပ်ပါတယ် (`ashoreHour`)။ ဒါပေမဲ့ ကမ်းခြေမြေပုံက 500 m လောက် လွဲနိုင်ပါတယ်။
-- ပုံက GeoTIFF, PNG, JPG ပဲ ရပါတယ်။ NetCDF (`.nc`) မရသေးပါ။
-- **Open-Meteo ရဲ့ အခမဲ့ service က လုပ်ငန်းသုံး မရပါဘူး။** လုပ်ငန်းသုံးရင် key ဝယ်ပြီး `WEATHER_API_KEY` ထည့်၊
-  URL နှစ်ခုကို `customer-` နဲ့စတဲ့ဟာ ပြောင်းရပါမယ်။ Data က CC BY 4.0 ဖြစ်လို့ "Open-Meteo.com" ဆိုတဲ့ credit မဖျက်ရပါဘူး။
-- Drift တွက်တဲ့အခါ object ရဲ့တည်နေရာကို Open-Meteo ကို ပို့ပါတယ်။ မပို့ချင်ရင် `WEATHER_ENABLED=false` ထားပါ။
-- ရေစီး data က 8 km grid ဖြစ်လို့ ကမ်းနားမှာ မတိကျပါဘူး။
-- Forecast service က လွန်ခဲ့တဲ့ ၃ လလောက်အထိပဲ ရပါတယ်။ ပုံဟောင်းတွေအတွက် လက်နဲ့ထည့်ရပါမယ်။
-- Server တစ်ခုတည်း run ဖို့ပဲ ရေးထားပါတယ်။
+With `{"hours": 24}` only, `POST /detections/{id}/drift` takes hourly wind and current from
+[Open-Meteo](https://open-meteo.com/): first at the starting point, then again every 8 km along the track, up to 4
+times. Give all four wind and current values to use them as constant instead. `conditionsSource` says where they came
+from. Without Open-Meteo the answer is `503`.
 
-## ပြောင်းလို့ရတဲ့ setting
+[DriftEnsemble](src/main/java/com/mdt/maritime/drift/DriftEnsemble.java) also runs 500 tracks with wind, current,
+leeway and starting point varied within their likely error. For every hour it gives the **smallest areas holding
+50% and 90% of the runs** (`spread.hours[].zone50/zone90`, km²) and the share of runs that reached the shore. The
+dashboard draws them as a cloud that can be played at ×1, ×2 and ×4. The errors are estimates (about 15% of the
+distance travelled), not yet fitted to real drift data. Reports leave `spread` out because it is large.
 
-`DB_URL`, `DB_USER`, `DB_PASSWORD`, `PORT`, `SERVER_ADDRESS`, `UPLOAD_DIR`, `FIRST_LOGIN_FILE`,
-`WEATHER_ENABLED`, `WEATHER_API_KEY`, `WEATHER_FORECAST_URL`, `WEATHER_MARINE_URL`, `AI_ENGINE`
+## Before putting it on a shared server
+
+- **No HTTPS yet.** That is why only this computer can reach it (`SERVER_ADDRESS`).
+- Wrong passwords are not limited yet, and there is no screen to add users.
+- Drift stops at the shore (`ashoreHour`), but the coastline can be about 500 m off.
+- Pictures must be GeoTIFF, PNG or JPG. NetCDF (`.nc`) is not read yet.
+- **Open-Meteo's free service is for non-commercial use only.** For commercial use, buy a key, set
+  `WEATHER_API_KEY` and switch both URLs to the ones starting with `customer-`. The data is CC BY 4.0: keep the
+  "Open-Meteo.com" credit.
+- Predicting drift sends the object's position to Open-Meteo. Set `WEATHER_ENABLED=false` to stop that.
+- Current data is on an 8 km grid and less reliable near coasts. The forecast service reaches back about 3 months;
+  for older pictures, give wind and current by hand.
+- Searching for pictures sends the area to Microsoft Planetary Computer; fetching Danish AIS downloads about 600 MB
+  per day from the Danish Maritime Authority. Set `SENTINEL_ENABLED=false` or `DANISH_AIS_ENABLED=false` to stop
+  either.
+- Planetary Computer cuts out at most 2048 pixels a side, which is why areas are at most 20 km across.
+- It is written to run as one server.
+
+## Settings
+
+`DB_URL`, `DB_USER`, `DB_PASSWORD`, `PORT`, `SERVER_ADDRESS`, `UPLOAD_DIR`, `FIRST_LOGIN_FILE`, `AI_ENGINE`,
+`WEATHER_ENABLED`, `WEATHER_API_KEY`, `WEATHER_FORECAST_URL`, `WEATHER_MARINE_URL`,
+`SENTINEL_ENABLED`, `SENTINEL_STAC_URL`, `SENTINEL_DATA_URL`, `DANISH_AIS_ENABLED`, `DANISH_AIS_URL`

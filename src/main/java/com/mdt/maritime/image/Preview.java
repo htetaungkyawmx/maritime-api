@@ -58,6 +58,7 @@ final class Preview {
             return rgb;
         }
         // Scientific data (16-bit, float) would look black: stretch the middle 96% of values to 0..255.
+        // Radar backscatter spans a thousandfold range: it is stretched in decibels, as radar pictures are shown.
         Raster raster = src.getRaster();
         int w = src.getWidth();
         int h = src.getHeight();
@@ -65,12 +66,21 @@ final class Preview {
         int[] pixels = new int[w * h];
         for (int band = 0; band < bands; band++) {
             double[] values = raster.getSamples(0, 0, w, h, band, (double[]) null);
-            double[] sorted = Arrays.stream(values).filter(Double::isFinite).sorted().toArray();
+            double[] sorted = Arrays.stream(values).filter(v -> Double.isFinite(v) && v != 0).sorted().toArray();
             if (sorted.length == 0) {
                 continue;
             }
-            double low = sorted[(int) (sorted.length * 0.02)];
-            double high = sorted[(int) ((sorted.length - 1) * 0.98)];
+            boolean radar = bands == 1 && sorted[0] > 0 && sorted[(int) ((sorted.length - 1) * 0.98)] > 10 * sorted[sorted.length / 2];
+            if (radar) {
+                for (int i = 0; i < values.length; i++) {
+                    values[i] = values[i] > 0 ? Math.log10(values[i]) : Double.NaN;
+                }
+                for (int i = 0; i < sorted.length; i++) {
+                    sorted[i] = Math.log10(sorted[i]);
+                }
+            }
+            double low = sorted[(int) (sorted.length * (radar ? 0.01 : 0.02))];
+            double high = sorted[(int) ((sorted.length - 1) * (radar ? 0.999 : 0.98))];
             for (int i = 0; i < values.length; i++) {
                 double scaled = high > low ? (values[i] - low) / (high - low) * 255 : 0;
                 int v = Double.isFinite(scaled) ? (int) Math.clamp(scaled, 0, 255) : 0;

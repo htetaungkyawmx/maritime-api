@@ -19,7 +19,7 @@ import org.locationtech.proj4j.ProjCoordinate;
 
 /** Reads where on Earth a GeoTIFF was taken. Only the header is read, so large files are fine. */
 @Slf4j
-final class GeoTiff {
+public final class GeoTiff {
 
     private static final int PIXEL_SCALE = 33550;
     private static final int TIE_POINT = 33922;
@@ -41,7 +41,7 @@ final class GeoTiff {
     }
 
     /** Empty when the file is not a GeoTIFF, or uses a location format this does not understand. */
-    static Optional<BoundingBox> locate(Path file) {
+    public static Optional<BoundingBox> locate(Path file) {
         ImageReader reader = ImageIO.getImageReadersByFormatName("tiff").next();
         try (ImageInputStream in = ImageIO.createImageInputStream(file.toFile())) {
             reader.setInput(in, true, false);

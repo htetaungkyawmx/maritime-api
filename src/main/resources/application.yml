@@ -48,3 +48,14 @@ maritime:
     forecast-url: ${WEATHER_FORECAST_URL:https://api.open-meteo.com/v1/forecast}
     marine-url: ${WEATHER_MARINE_URL:https://marine-api.open-meteo.com/v1/marine}
     api-key: ${WEATHER_API_KEY:}
+  # Real Sentinel-1 radar pictures (Copernicus, ESA), terrain-corrected and served free by Microsoft Planetary
+  # Computer. No account needed. Users must credit "Contains modified Copernicus Sentinel data".
+  sentinel:
+    enabled: ${SENTINEL_ENABLED:true}
+    stac-url: ${SENTINEL_STAC_URL:https://planetarycomputer.microsoft.com/api/stac/v1}
+    data-url: ${SENTINEL_DATA_URL:https://planetarycomputer.microsoft.com/api/data/v1}
+    collection: sentinel-1-rtc
+  # Real AIS for Danish waters, one file per day, published free by the Danish Maritime Authority.
+  danish-ais:
+    enabled: ${DANISH_AIS_ENABLED:true}
+    url: ${DANISH_AIS_URL:https://s3.eu-central-1.amazonaws.com/aisdata.ais.dk}

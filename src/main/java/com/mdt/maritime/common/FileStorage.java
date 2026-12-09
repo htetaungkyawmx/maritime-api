@@ -48,6 +48,14 @@ public class FileStorage {
         return name;
     }
 
+    /** A new, unused name for a file the server makes itself, e.g. a downloaded picture. */
+    public String newName(String ext) {
+        if (!ALLOWED.contains(ext)) {
+            throw new IllegalArgumentException("Not a picture type: " + ext);
+        }
+        return UUID.randomUUID() + "." + ext;
+    }
+
     public Path path(String name) {
         return dir.resolve(name);
     }

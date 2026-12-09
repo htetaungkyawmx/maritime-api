@@ -21,7 +21,7 @@ import java.util.Random;
  * Two of the ships broadcast AIS ({@link #AIS}); the small one next to the slick does not.
  * The sea has radar speckle, wind streaks and the usual fall-off in brightness across the picture.
  *
- * <p>Run {@link #main} to write it as a GeoTIFF, with the matching AIS file, for the demo; the tests check the
+ * <p>Run {@link #main} to write it as a GeoTIFF, with the matching AIS file, to look at; the tests check the
  * detector finds every object.
  */
 public final class DemoScene {
@@ -49,7 +49,7 @@ public final class DemoScene {
             new Planted("vessel", 2150, 1250, 140, 22, 20, 15_000),
             new Planted("vessel", 1530, 900, 42, 8, 160, 11_000));
 
-    /** When the demo picture was taken. Upload it with this time, so that the demo AIS file reaches it. */
+    /** When the synthetic picture was taken: its AIS file covers this time. */
     public static final Instant CAPTURED = Instant.parse("2026-12-09T02:30:00Z");
 
     /**

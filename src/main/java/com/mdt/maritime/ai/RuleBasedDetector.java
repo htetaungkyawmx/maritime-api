@@ -84,19 +84,40 @@ final class RuleBasedDetector {
             }
         }
 
+        found.addAll(slicks(s, sea, mean9, stats9));
+        return found.stream()
+                .sorted(Comparator.comparingDouble((Found f) -> f.finding().confidence()).reversed())
+                .limit(MAX_FINDINGS)
+                .toList();
+    }
+
+    /** Only the dark, smooth patches that may be oil. */
+    static List<Found> slicks(Scene s, LandMask land) {
+        boolean[] valid = new boolean[s.pixels().length];
+        for (int i = 0; i < valid.length; i++) {
+            valid[i] = s.pixels()[i] > 0 && Float.isFinite(s.pixels()[i]);
+        }
+        boolean[] sea = seaMask(s, land, valid);
+        float[] mean9 = boxMean(s.pixels(), valid, s.width(), s.height(), 4);
+        double[] stats9 = robustStats(mean9, sea);
+        return stats9 == null ? List.of() : slicks(s, sea, mean9, stats9);
+    }
+
+    private static List<Found> slicks(Scene s, boolean[] sea, float[] mean9, double[] stats9) {
+        int w = s.width();
+        int h = s.height();
+        double m = s.metresPerPixel();
         boolean[] dark = new boolean[w * h];
         for (int i = 0; i < dark.length; i++) {
             dark[i] = sea[i] && mean9[i] < stats9[0] - DARK_SIGMAS * stats9[1];
         }
+        List<Found> found = new ArrayList<>();
         for (int[] patch : components(dark, w, h)) {
             if (patch.length * m * m >= MIN_SLICK_M2) {
                 found.add(slick(s, patch, stats9, m));
             }
         }
-        return found.stream()
-                .sorted(Comparator.comparingDouble((Found f) -> f.finding().confidence()).reversed())
-                .limit(MAX_FINDINGS)
-                .toList();
+        return found;
     }
 
     /**
@@ -215,14 +236,14 @@ final class RuleBasedDetector {
                 outline(s, patch)), lengthM / widthM);
     }
 
-    private static String size(double lengthM, double widthM) {
+    static String size(double lengthM, double widthM) {
         return lengthM < 1000
                 ? String.format(Locale.ROOT, "%.0f m × %.0f m", lengthM, widthM)
                 : String.format(Locale.ROOT, "%.1f km × %.1f km", lengthM / 1000, widthM / 1000);
     }
 
     /** Centre, length and width of a set of pixels, from their spread along the main axes. */
-    private record Shape(double x, double y, double length, double width) {
+    record Shape(double x, double y, double length, double width) {
 
         static Shape of(int[] pixels, int w, java.util.function.IntToDoubleFunction weight) {
             double total = 0;
@@ -416,7 +437,7 @@ final class RuleBasedDetector {
     }
 
     /** The convex outline of the pixels, as [lon, lat] corners. */
-    private static List<List<Double>> outline(Scene s, int[] pixels) {
+    static List<List<Double>> outline(Scene s, int[] pixels) {
         int w = s.width();
         long[] corners = new long[pixels.length * 4];
         int n = 0;
@@ -461,7 +482,7 @@ final class RuleBasedDetector {
         return ((a >> 32) - ox) * ((int) b - oy) - ((int) a - oy) * ((b >> 32) - ox);
     }
 
-    private static double round(double v) {
+    static double round(double v) {
         return Math.round(v * 100) / 100.0;
     }
 

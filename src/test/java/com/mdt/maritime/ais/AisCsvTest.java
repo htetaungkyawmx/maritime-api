@@ -44,7 +44,7 @@ class AisCsvTest {
         assertThat(reports).singleElement().satisfies(r -> {
             assertThat(r.at()).isEqualTo(Instant.parse("2026-12-09T02:30:05Z"));
             assertThat(r.name()).isEqualTo("NORTH, STAR");
-            assertThat(r.shipType()).isEqualTo("Fishing");
+            assertThat(r.shipType()).isEqualTo("fishing boat");
             assertThat(r.cogDeg()).isEqualTo(90.5);
             assertThat(r.headingDeg()).isEqualTo(91.0);
         });
@@ -95,5 +95,48 @@ class AisCsvTest {
         assertThatThrownBy(() -> read("mmsi,time,lon\n563000001,2026-12-09T02:30:00,104\n"))
                 .isInstanceOf(AisCsv.Unreadable.class).hasMessageContaining("No lat column");
         assertThatThrownBy(() -> read("")).isInstanceOf(AisCsv.Unreadable.class).hasMessageContaining("empty");
+    }
+
+    @Test
+    void keepsOnlyTheWindowAndOnlyShips() throws Exception {
+        AisCsv.Window window = new AisCsv.Window(Instant.parse("2026-12-06T16:00:00Z"), Instant.parse("2026-12-06T18:00:00Z"),
+                10.0, 57.0, 11.0, 58.0);
+        String csv = """
+                # Timestamp,Type of mobile,MMSI,Latitude,Longitude,Navigational status,ROT,SOG,COG,Heading,IMO,Callsign,Name,Ship type
+                06/12/2026 15:59:59,Class A,219000001,57.5,10.5,Under way,0,11,90,91,Unknown,OXAB,EARLY,Cargo
+                06/12/2026 16:30:00,Class A,219000002,57.5,10.5,Under way,0,11,90,91,Unknown,OXAB,INSIDE,Tanker
+                06/12/2026 16:30:00,Class A,219000003,56.5,10.5,Under way,0,11,90,91,Unknown,OXAB,SOUTH,Cargo
+                06/12/2026 16:30:00,AtoN,992191234,57.5,10.5,Unknown value,,,,,Unknown,,BUOY,Undefined
+                06/12/2026 16:30:00,SAR airborne,111219500,57.5,10.5,Unknown value,,,,,Unknown,,HELICOPTER,Undefined
+                06/12/2026 16:30:00,Class B,982190001,57.6,10.6,Unknown value,,,,,Unknown,,TENDER,Undefined
+                """;
+
+        AisCsv.Totals totals = AisCsv.read(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)), window, reports::add);
+
+        assertThat(totals.rows()).isEqualTo(6);
+        assertThat(totals.outside()).isEqualTo(2);
+        assertThat(totals.skipped()).as("aid to navigation and aircraft").isEqualTo(2);
+        assertThat(reports).extracting(AisReport::name).containsExactly("INSIDE", "TENDER");
+        assertThat(reports.getFirst().shipType()).isEqualTo("tanker");
+        assertThat(reports.get(1).shipType()).as("Undefined says nothing").isNull();
+    }
+
+    @Test
+    void readsTheCsvInsideAZip() throws Exception {
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(bytes)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("readme/"));
+            zip.closeEntry();
+            zip.putNextEntry(new java.util.zip.ZipEntry("aisdk-2026-12-06.csv"));
+            zip.write("mmsi,time,lat,lon\n219000001,2026-12-06T16:30:00Z,57.5,10.5\n".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+
+        AisCsv.read(AisFiles.firstCsv(new ByteArrayInputStream(bytes.toByteArray())), reports::add);
+
+        assertThat(reports).singleElement().extracting(AisReport::mmsi).isEqualTo(219_000_001L);
+        assertThat(AisFiles.isZip("AISDK-2026-12-06.ZIP")).isTrue();
+        assertThatThrownBy(() -> AisFiles.firstCsv(new ByteArrayInputStream(new byte[0])))
+                .isInstanceOf(AisCsv.Unreadable.class).hasMessageContaining("No CSV");
     }
 }

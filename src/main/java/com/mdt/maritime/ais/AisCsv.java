@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
  */
 final class AisCsv {
 
+    /** At most this many usable rows are kept from one file; rows outside a {@link Window} do not count. */
     static final int MAX_ROWS = 2_000_000;
 
     private static final Map<String, Set<String>> NAMES = Map.of(
@@ -47,7 +48,16 @@ final class AisCsv {
     private static final Pattern COMPACT_OFFSET = Pattern.compile("([+-]\\d{2})(\\d{2})$");
     private static final DateTimeFormatter DANISH = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.ROOT);
 
-    record Totals(int rows, int skipped) {
+    /** @param outside rows left out because they are outside the {@link Window} */
+    record Totals(int rows, int skipped, int outside) {
+    }
+
+    /** Only reports in this area and time are kept, e.g. around one picture from a whole day of AIS. */
+    record Window(Instant from, Instant to, double minLon, double minLat, double maxLon, double maxLat) {
+
+        boolean contains(Instant at, double lat, double lon) {
+            return !at.isBefore(from) && !at.isAfter(to) && lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon;
+        }
     }
 
     static class Unreadable extends RuntimeException {
@@ -61,6 +71,11 @@ final class AisCsv {
 
     /** Hands every usable row to {@code out}, in file order. */
     static Totals read(InputStream in, Consumer<AisReport> out) throws IOException {
+        return read(in, null, out);
+    }
+
+    /** Hands every usable row inside {@code window} (null: everywhere, any time) to {@code out}, in file order. */
+    static Totals read(InputStream in, Window window, Consumer<AisReport> out) throws IOException {
         BufferedReader lines = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         String header = lines.readLine();
         if (header == null) {
@@ -77,21 +92,37 @@ final class AisCsv {
         }
         int rows = 0;
         int skipped = 0;
+        int outside = 0;
+        int kept = 0;
         for (String line = lines.readLine(); line != null; line = lines.readLine()) {
             if (line.isBlank()) {
                 continue;
             }
-            if (++rows > MAX_ROWS) {
-                throw new Unreadable("More than %,d rows: split the file".formatted(MAX_ROWS));
-            }
-            AisReport report = report(split(line, separator), column);
+            rows++;
+            AisReport report = report(split(line, separator), column, window);
             if (report == null) {
                 skipped++;
+            } else if (report == OUTSIDE) {
+                outside++;
             } else {
+                if (++kept > MAX_ROWS) {
+                    throw new Unreadable("More than %,d rows: split the file".formatted(MAX_ROWS));
+                }
                 out.accept(report);
             }
         }
-        return new Totals(rows, skipped);
+        return new Totals(rows, skipped, outside);
+    }
+
+    private static final AisReport OUTSIDE = new AisReport(0, Instant.EPOCH, 0, 0, null, null, null, null, null);
+
+    /**
+     * Ships and the boats they carry. Not ships: aids to navigation (99…), search and rescue aircraft (111…),
+     * distress beacons (970…974…), handheld radios (8…) and coast stations (0…).
+     */
+    static boolean isShip(long mmsi) {
+        long first = mmsi / 100_000_000L;
+        return first >= 2 && first <= 7 || mmsi / 10_000_000L == 98;
     }
 
     private static char separator(String header) {
@@ -149,15 +180,18 @@ final class AisCsv {
         return fields;
     }
 
-    private static AisReport report(List<String> fields, Map<String, Integer> column) {
+    private static AisReport report(List<String> fields, Map<String, Integer> column, Window window) {
         Long mmsi = whole(get(fields, column, "mmsi"));
         Instant at = time(get(fields, column, "time"));
         Double lat = number(get(fields, column, "lat"));
         Double lon = number(get(fields, column, "lon"));
         // 91 and 181 mean "not available"; 0, 0 is a common fault
         if (mmsi == null || mmsi < 100_000_000L || mmsi > 999_999_999L || at == null || lat == null || lon == null
-                || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat == 0 && lon == 0)) {
+                || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat == 0 && lon == 0) || !isShip(mmsi)) {
             return null;
+        }
+        if (window != null && !window.contains(at, lat, lon)) {
+            return OUTSIDE;
         }
         Double sog = number(get(fields, column, "sog"));
         Double cog = number(get(fields, column, "cog"));

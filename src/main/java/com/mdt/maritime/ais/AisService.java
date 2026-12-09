@@ -31,7 +31,7 @@ class AisService {
 
     private static final int BATCH = 2_000;
     /** Ships this far outside a picture can still move into it within the window. */
-    private static final double SEARCH_MARGIN_DEG = 0.2;
+    static final double SEARCH_MARGIN_DEG = 0.2;
     private static final String INSERT = """
             insert into ais_position (mmsi, seen_at, lat, lon, sog_kn, cog_deg, heading_deg, name, ship_type, import_id)
             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -46,6 +46,12 @@ class AisService {
 
     @Transactional
     public AisImportResponse load(String filename, InputStream in, String user) throws IOException {
+        return load(filename, in, null, user);
+    }
+
+    /** Keeps only the reports inside {@code window}, e.g. around one picture from a whole day of AIS. */
+    @Transactional
+    public AisImportResponse load(String filename, InputStream in, AisCsv.Window window, String user) throws IOException {
         AisImport record = imports.saveAndFlush(new AisImport(filename == null || filename.isBlank() ? "ais.csv" : filename, user));
         var stats = new Object() {
             int stored;
@@ -67,7 +73,7 @@ class AisService {
         };
         AisCsv.Totals totals;
         try {
-            totals = AisCsv.read(in, r -> {
+            totals = AisCsv.read(in, window, r -> {
                 stats.ships.add(r.mmsi());
                 stats.first = stats.first == null || r.at().isBefore(stats.first) ? r.at() : stats.first;
                 stats.last = stats.last == null || r.at().isAfter(stats.last) ? r.at() : stats.last;
@@ -85,12 +91,20 @@ class AisService {
             throw Errors.badRequest(e.getMessage());
         }
         stats.flush();
-        int used = totals.rows() - totals.skipped();
+        int used = totals.rows() - totals.skipped() - totals.outside();
         if (used == 0) {
-            throw Errors.badRequest("None of the %,d rows has a usable MMSI, time and position".formatted(totals.rows()));
+            throw Errors.badRequest(window != null && totals.outside() > 0
+                    ? "None of the %,d ship positions in the file is in the picture's area within an hour of it".formatted(totals.rows())
+                    : "None of the %,d rows has a usable MMSI of a ship, time and position".formatted(totals.rows()));
         }
-        record.finish(stats.stored, totals.skipped(), stats.ships.size(), stats.first, stats.last,
-                stats.minLat, stats.minLon, stats.maxLat, stats.maxLon);
+        if (window != null) {
+            // The whole window was listened to, not only where ships happened to be.
+            record.finish(stats.stored, totals.skipped(), stats.ships.size(), window.from(), window.to(),
+                    window.minLat(), window.minLon(), window.maxLat(), window.maxLon());
+        } else {
+            record.finish(stats.stored, totals.skipped(), stats.ships.size(), stats.first, stats.last,
+                    stats.minLat, stats.minLon, stats.maxLat, stats.maxLon);
+        }
         imports.save(record);
         events.publishEvent(new AisImported(record.getId()));
         return AisImportResponse.from(record, used - stats.stored);
