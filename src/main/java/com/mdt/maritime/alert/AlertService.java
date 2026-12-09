@@ -1,5 +1,6 @@
 package com.mdt.maritime.alert;
 
+import com.mdt.maritime.ais.DarkVesselFound;
 import com.mdt.maritime.config.MaritimeProperties;
 import com.mdt.maritime.detection.Detection;
 import com.mdt.maritime.detection.DetectionSaved;
@@ -33,6 +34,18 @@ class AlertService {
         String message = String.format(Locale.ROOT, "%s detected at %.4f, %.4f (%.0f%% confidence)",
                 d.getLabel(), d.getLat(), d.getLon(), d.getConfidence() * 100);
         Alert saved = alerts.save(new Alert(d, severity, message));
+        events.publishEvent(new AlertRaised(AlertResponse.from(saved)));
+    }
+
+    @EventListener
+    void onDarkVessel(DarkVesselFound event) {
+        Detection d = event.detection();
+        if (d.getConfidence() < props.alertMinConfidence() || alerts.existsByDetection_IdAndKind(d.getId(), Alert.Kind.DARK_VESSEL)) {
+            return;
+        }
+        String message = String.format(Locale.ROOT, "Vessel with no AIS signal at %.4f, %.4f (%.0f%% confidence): %s",
+                d.getLat(), d.getLon(), d.getConfidence() * 100, event.message());
+        Alert saved = alerts.save(new Alert(d, Alert.Severity.MEDIUM, Alert.Kind.DARK_VESSEL, message));
         events.publishEvent(new AlertRaised(AlertResponse.from(saved)));
     }
 }

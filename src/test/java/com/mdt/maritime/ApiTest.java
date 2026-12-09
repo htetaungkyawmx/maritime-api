@@ -45,6 +45,7 @@ abstract class ApiTest {
     @BeforeEach
     void reset() {
         jdbc.execute("truncate satellite_image cascade");
+        jdbc.execute("truncate ais_import cascade");
         jdbc.execute("truncate app_user");
         jdbc.update("insert into app_user (username, password_hash) values ('operator', ?)", "{noop}" + PASSWORD);
         newBrowser(true);

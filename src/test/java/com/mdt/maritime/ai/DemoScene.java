@@ -7,15 +7,22 @@ import java.awt.image.BufferedImage;
 import java.awt.image.WritableRaster;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.List;
 import java.util.Random;
 
 /**
  * A made-up radar picture of the sea east of Singapore, 3 m per pixel, with objects of known size and place:
- * two life rafts, a container, a capsized boat, a ship, an unidentified patch of debris and an oil slick.
+ * two life rafts, a container, a capsized boat, three ships, an unidentified patch of debris and an oil slick.
+ * Two of the ships broadcast AIS ({@link #AIS}); the small one next to the slick does not.
  * The sea has radar speckle, wind streaks and the usual fall-off in brightness across the picture.
  *
- * <p>Run {@link #main} to write it as a GeoTIFF for the demo; the tests check the detector finds every object.
+ * <p>Run {@link #main} to write it as a GeoTIFF, with the matching AIS file, for the demo; the tests check the
+ * detector finds every object.
  */
 public final class DemoScene {
 
@@ -38,7 +45,30 @@ public final class DemoScene {
             new Planted("container", 1300, 480, 12.2, 2.44, 10, 6_000),
             new Planted("capsized_boat", 600, 1500, 11, 4.5, 60, 3_500),
             new Planted("vessel", 2000, 420, 85, 15, 115, 14_000),
-            new Planted("unknown_object", 450, 300, 30, 24, 30, 2_500));
+            new Planted("unknown_object", 450, 300, 30, 24, 30, 2_500),
+            new Planted("vessel", 2150, 1250, 140, 22, 20, 15_000),
+            new Planted("vessel", 1530, 900, 42, 8, 160, 11_000));
+
+    /** When the demo picture was taken. Upload it with this time, so that the demo AIS file reaches it. */
+    public static final Instant CAPTURED = Instant.parse("2026-12-09T02:30:00Z");
+
+    /**
+     * A ship broadcasting AIS. Ships report their own GPS position, so for the ships in the picture AIS puts them a
+     * little off where the radar shows them.
+     *
+     * @param x, y the pixel where AIS puts the ship at {@link #CAPTURED}; outside the picture for ships that are
+     * @param type the AIS ship type number: 50 pilot, 52 tug, 70 cargo, 80 tanker
+     * @param everySeconds how often it reports
+     */
+    public record AisShip(long mmsi, String name, int type, double x, double y, double sogKn, double cogDeg, int everySeconds) {
+    }
+
+    public static final List<AisShip> AIS = List.of(
+            new AisShip(563_999_101L, "DEMO HARBOUR STAR", 70, 2030, 400, 10.5, 335, 30), // the ship at 2000, 420
+            new AisShip(563_999_102L, "DEMO OCEAN TRADER", 80, 2110, 1300, 12.4, 70, 30), // the tanker at 2150, 1250
+            new AisShip(563_999_103L, "DEMO PACIFIC", 70, 350, 1150, 9.0, 250, 180), // says it is here: the picture shows nothing
+            new AisShip(563_999_104L, "DEMO PILOT 7", 50, 1200, 2300, 6.0, 300, 60), // south of the picture
+            new AisShip(563_999_105L, "DEMO TUG", 52, 2700, -400, 4.0, 200, 60)); // north-east of the picture
 
     /** The slick: centre, size in metres, angle, and how much of the sea's brightness is left inside. */
     public static final Planted SLICK = new Planted("oil_spill", 1150, 1050, 1600, 450, 20, 0.3);
@@ -128,10 +158,39 @@ public final class DemoScene {
         return sum / 6;
     }
 
+    /**
+     * The AIS ships' reports from half an hour before the picture to half an hour after, as CSV with the column names
+     * NOAA MarineCadastre uses. Positions carry a few metres of GPS noise, speed and course a little wobble.
+     */
+    public static String aisCsv() {
+        DateTimeFormatter time = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC);
+        Random random = new Random(7);
+        StringBuilder csv = new StringBuilder("MMSI,BaseDateTime,LAT,LON,SOG,COG,Heading,VesselName,VesselType,TransceiverClass\n");
+        for (long s = -1800; s <= 1800; s += 30) {
+            for (AisShip ship : AIS) {
+                if (Math.floorMod(s, ship.everySeconds()) != 0) {
+                    continue;
+                }
+                double moved = ship.sogKn() * 0.514444 * s;
+                double lat = lat(ship.y()) + (moved * Math.cos(Math.toRadians(ship.cogDeg())) + 4 * random.nextGaussian()) / 111_195;
+                double lon = lon(ship.x()) + (moved * Math.sin(Math.toRadians(ship.cogDeg())) + 4 * random.nextGaussian())
+                        / (111_195 * Math.cos(Math.toRadians(lat)));
+                double cog = ship.cogDeg() + random.nextGaussian();
+                csv.append(String.format(Locale.ROOT, "%d,%s,%.6f,%.6f,%.1f,%.1f,%.0f,%s,%d,A\n", ship.mmsi(),
+                        time.format(CAPTURED.plus(Duration.ofSeconds(s))), lat, lon, ship.sogKn() + 0.15 * random.nextGaussian(),
+                        (cog + 360) % 360, (cog + 2 * random.nextGaussian() + 360) % 360, ship.name(), ship.type()));
+            }
+        }
+        return csv.toString();
+    }
+
+    /** Writes the picture, and the AIS file next to it as demo-ais.csv. */
     public static void main(String[] args) throws Exception {
         Path out = Path.of(args.length > 0 ? args[0] : "demo-scene.tif");
         Files.createDirectories(out.toAbsolutePath().getParent());
         Files.write(out, GeoTiffFile.create(image(new Coastline()), LEFT, TOP, PIXEL, 0));
-        System.out.println("Wrote " + out.toAbsolutePath());
+        Path ais = out.toAbsolutePath().resolveSibling("demo-ais.csv");
+        Files.writeString(ais, aisCsv());
+        System.out.println("Wrote " + out.toAbsolutePath() + " and " + ais);
     }
 }

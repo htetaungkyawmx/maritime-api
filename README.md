@@ -71,7 +71,10 @@ mvn test
 | `GET /detections/{id}/drift` | အရင်တွက်ထားတာတွေ |
 | `GET /detections/{id}/sea?at=now` | Object နေရာက လေ၊ လှိုင်း၊ ရေစီး၊ ရေ/လေ အပူချိန်၊ visibility (Open-Meteo; မူလက ပုံရိုက်ချိန်; ၃၀ မိနစ် cache) |
 | `GET /detections/{id}/closeup?size=320&color=ff7a3d` | Object တစ်ဝိုက်က ဂြိုဟ်တုပုံကို ဖြတ်ပြီး ချဲ့ထားတဲ့ PNG (ထောင့်အမှတ်အသား + scale bar ပါ) |
-| `GET /alerts` | သတိပေးချက်တွေ |
+| `POST /ais` | AIS သင်္ဘောတည်နေရာ CSV (`file`) ကို load လုပ်ပြီး ရောက်တဲ့ပုံတွေကို dark vessel စစ် |
+| `GET /ais` | Load လုပ်ထားတဲ့ AIS ဖိုင်တွေ |
+| `GET /images/{id}/ais` | ပုံထဲက သင်္ဘောတစ်စီးချင်း AIS နဲ့ ကိုက်/မကိုက် (`MATCHED`, `DARK`, `NO_AIS_DATA`) နဲ့ ပုံထဲက AIS သင်္ဘောတွေ |
+| `GET /alerts` | သတိပေးချက်တွေ (`kind`: `HAZARD` ဒါမှမဟုတ် `DARK_VESSEL`) |
 | `POST /alerts/{id}/ack` | သတိပေးချက်ကို လက်ခံကြောင်း မှတ် |
 | `GET /reports/{imageId}` | ပုံတစ်ပုံရဲ့ အစီရင်ခံစာ |
 | `GET /metrics` | ကြာချိန်နဲ့ false-alarm rate |
@@ -115,8 +118,25 @@ run တွေရဲ့ **50% / 90% ပါတဲ့ အသေးဆုံးဧ�
 
 Sentinel-1 လို 10 m pixel ပုံတွေမှာ object သေးသေးလေးတွေရဲ့ ပုံသဏ္ဌာန်ကို မခွဲနိုင်လို့ `unknown_object` လို့ပဲ ပြပါတယ်။
 
-**Demo ပုံ** `samples/demo-scene.tif` ကို [DemoScene.java](src/test/java/com/mdt/maritime/ai/DemoScene.java) က ထုတ်ပါတယ်။
-3 m pixel radar ပုံအတု ဖြစ်ပြီး life raft ၂ ခု၊ container၊ မှောက်နေတဲ့လှေ၊ ရေယာဉ်၊ အမည်မသိ object နဲ့ ဆီဖိတ်မှု ပါပါတယ်။
+**Demo ပုံ** `samples/demo-scene.tif` နဲ့ သူ့ AIS ဖိုင် `samples/demo-ais.csv` ကို [DemoScene.java](src/test/java/com/mdt/maritime/ai/DemoScene.java) က ထုတ်ပါတယ်။
+3 m pixel radar ပုံအတု ဖြစ်ပြီး life raft ၂ ခု၊ container၊ မှောက်နေတဲ့လှေ၊ သင်္ဘော ၃ စီး၊ အမည်မသိ object နဲ့ ဆီဖိတ်မှု ပါပါတယ်။
+ပုံကို **Captured at = 2026-12-09 02:30 UTC**၊ Sensor = SAR နဲ့ တင်ပြီး AIS ဖိုင်ကို load လုပ်ရင် သင်္ဘော ၂ စီးက AIS နဲ့ ကိုက်ပြီး
+ဆီဖိတ်မှုဘေးက သင်္ဘောငယ်က dark vessel အဖြစ် ပေါ်ပါတယ်။ ပုံဘယ်ဘက်က "DEMO PACIFIC" ကတော့ AIS က ရှိတယ်ပြောပေမယ့် ပုံထဲမှာ မရှိတဲ့ သင်္ဘောပါ။
+
+## Dark vessel (AIS)
+
+သင်္ဘောတွေက ကိုယ့်တည်နေရာကို AIS နဲ့ ထုတ်လွှင့်ပါတယ်။ [AisMatcher.java](src/main/java/com/mdt/maritime/ais/AisMatcher.java) က
+ပုံထဲက `vessel` တစ်စီးချင်းကို ပုံရိုက်ချိန်မှာ AIS သင်္ဘောတွေရှိတဲ့နေရာနဲ့ တိုက်စစ်ပါတယ်:
+
+- AIS report တွေ (ပုံရိုက်ချိန် ±၆၀ မိနစ်) ကနေ ပုံရိုက်ချိန်မှာ သင်္ဘောရှိမယ့်နေရာကို တွက်ပါတယ်: report နှစ်ခုကြားဆို interpolate၊ တစ်ဖက်ပဲရှိရင် speed/course နဲ့ ရှေ့/နောက် ရွှေ့ပါတယ်။
+- ဘယ်လောက်ဝေးရင် "တူတယ်" ပြောမလဲဆိုတာ မှန်းရတာ များလေ ကျယ်လေပါ: အခြေခံ 250 m + ခန့်မှန်းရတဲ့ အကွာအဝေး ၁၀–၁၅% + radar ပုံဆိုရင် ရွေ့နေတဲ့သင်္ဘော Doppler ကြောင့် နေရာလွဲတာ (115 s × speed, 1 km အထိ)။ 3 km ထက် မကျော်ပါ။
+- AIS သင်္ဘောတစ်စီးက ပုံထဲက သင်္ဘောတစ်စီးနဲ့ပဲ တွဲပါတယ် (အနီးဆုံး အရင်)။
+- မတွဲရတဲ့ သင်္ဘောက `DARK` ဖြစ်ပြီး MEDIUM alert တစ်ခုပဲ ထုတ်ပါတယ်။ ဆီဖိတ်မှုနဲ့ 5 km အတွင်းဆို ရှင်းပြချက်မှာ ထည့်ပြောပါတယ်။
+- အဲဒီနေရာ/အချိန်အတွက် AIS data မရှိရင် `NO_AIS_DATA` ပါ (dark လို့ မပြောပါ)။
+- AIS က ပုံထဲမှာ ရှိတယ်ပြောပေမယ့် ပုံထဲမှာ မတွေ့တဲ့ သင်္ဘောတွေကိုလည်း ပြပါတယ် (`NOT_SEEN`: AIS လိမ်တာ ဖြစ်နိုင်၊ ကမ်းနားဆို `NEAR_SHORE`)။
+
+AIS CSV ဖိုင်မှာ MMSI၊ အချိန်၊ latitude၊ longitude column လိုပါတယ်။ NOAA MarineCadastre နဲ့ Danish Maritime Authority ဖိုင်တွေကို
+ဒီအတိုင်း သုံးလို့ရပါတယ်။ Zone မပါတဲ့ အချိန်ကို UTC လို့ ယူပါတယ်။ ပုံ analyse ပြီးတိုင်းနဲ့ AIS ဖိုင်အသစ် load လုပ်တိုင်း အလိုအလျောက် စစ်ပါတယ်။
 
 **AI model အစစ် ချိတ်တဲ့အခါ** [AiEngine.java](src/main/java/com/mdt/maritime/ai/AiEngine.java) ကို implement လုပ်တဲ့
 class အသစ်တစ်ခု (Python service ကို HTTP နဲ့ခေါ်မယ့်ဟာ) ရေးရုံပါပဲ။ တခြား code ပြင်စရာမလိုပါဘူး။

@@ -17,6 +17,8 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
     @EntityGraph(attributePaths = "detection")
     List<Alert> findByDetection_ImageIdOrderByCreatedAt(UUID imageId);
 
+    boolean existsByDetection_IdAndKind(UUID detectionId, Alert.Kind kind);
+
     @Override
     @EntityGraph(attributePaths = "detection")
     Optional<Alert> findById(UUID id);

@@ -21,6 +21,9 @@ public class Alert {
 
     public enum Severity { HIGH, MEDIUM }
 
+    /** HAZARD: something found in the water. DARK_VESSEL: a ship that does not report itself over AIS. */
+    public enum Kind { HAZARD, DARK_VESSEL }
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -28,14 +31,21 @@ public class Alert {
     private Detection detection;
     @Enumerated(EnumType.STRING)
     private Severity severity;
+    @Enumerated(EnumType.STRING)
+    private Kind kind;
     private String message;
     private Instant createdAt;
     private String acknowledgedBy;
     private Instant acknowledgedAt;
 
     Alert(Detection detection, Severity severity, String message) {
+        this(detection, severity, Kind.HAZARD, message);
+    }
+
+    Alert(Detection detection, Severity severity, Kind kind, String message) {
         this.detection = detection;
         this.severity = severity;
+        this.kind = kind;
         this.message = message;
         this.createdAt = Instant.now();
     }

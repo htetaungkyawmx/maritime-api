@@ -29,5 +29,6 @@ class JobResultWriter {
         }
         job.succeed();
         jobs.save(job);
+        events.publishEvent(new ImageAnalysed(image.getId()));
     }
 }
