@@ -192,8 +192,40 @@ from. Without Open-Meteo the answer is `503`.
 [DriftEnsemble](src/main/java/com/mdt/maritime/drift/DriftEnsemble.java) also runs 500 tracks with wind, current,
 leeway and starting point varied within their likely error. For every hour it gives the **smallest areas holding
 50% and 90% of the runs** (`spread.hours[].zone50/zone90`, km²) and the share of runs that reached the shore. The
-dashboard draws them as a cloud that can be played at ×1, ×2 and ×4. The errors are estimates (about 15% of the
-distance travelled), not yet fitted to real drift data. Reports leave `spread` out because it is large.
+dashboard draws them as a cloud that can be played at ×1, ×2 and ×4. Reports leave `spread` out because it is large.
+
+### Checked against real drifting buoys
+
+[DriftHindcast.java](src/test/java/com/mdt/maritime/drift/DriftHindcast.java) predicts from 248 starts of 41 NOAA
+[Global Drifter Program](https://www.aoml.noaa.gov/phod/gdp/) buoys in the western Pacific and eastern Indian Ocean
+(15°S–25°N, 90–150°E, September–October 2022, hourly positions) with the same code the server uses, and compares
+with where each buoy really went. A buoy with its drogue (a sea anchor 15 m down) moves with the water; one that has
+lost it floats at the surface like a person in the water, so it is predicted as `person`. Wind is Open-Meteo's
+archive of past forecasts, current the same marine model the server uses. 208 starts got an answer from Open-Meteo.
+
+| After | Buoy moved | Prediction off by (median) | "Stays where seen" off by | Area for 90% held the buoy | Area for 50% held it |
+|---|---|---|---|---|---|
+| 6 h | 7 km | 4 km | 7 km | 88% | 47% |
+| 12 h | 13 km | 7 km | 13 km | 88% | 52% |
+| 24 h | 25 km | 14 km | 25 km | 89% | 54% |
+| 48 h | 48 km | 26 km | 48 km | 89% | 55% |
+
+- The predicted track is off by about half the distance moved, and beats "it stays where it was seen" in 7 or 8
+  starts out of 10. Most of the error is the forecast current, which is often wrong by 0.1–0.3 m/s for days.
+- **Before this check the areas were far too small**: the 90% area held the buoy only about half the time and the
+  "search radius" about 3 times in 10. The error sizes were then fitted on every other start and checked on the
+  others: the 90% area now holds the buoy 87–90% of the time there (was 52–57%), the 50% area 41–56% (was 16–22%).
+  The search radius grows by 0.3 m/s instead of 0.1 and now holds the buoy about 9 times in 10.
+- The price is size: after 24 h half the runs lie within about 700 km² and nine tenths within about 2,400 km².
+- For buoys without drogue a leeway of 0.5–1% of wind fitted best, close to the 1.2% used for a person; for those
+  with drogue 0%, as expected.
+- Only one region and season, far from coasts. Near coasts, in straits like Singapore's and in storms the errors
+  may be larger. Not tested for a real rescue.
+
+To run it again, download tracks from `https://erddap.aoml.noaa.gov/gdp/erddap/tabledap/drifter_hourly_qc.csv`
+(columns `ID,time,latitude,longitude,drogue_lost_date`, before 2022-11), then run the class with
+`<tracks.csv> <out.csv> <cache-dir> [max starts] [sweep]` on the test classpath. It takes about 20 minutes because
+Open-Meteo allows only so many requests a minute.
 
 ## Before putting it on a shared server
 

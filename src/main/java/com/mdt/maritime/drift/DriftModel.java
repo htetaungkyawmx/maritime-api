@@ -31,13 +31,16 @@ public class DriftModel {
             "life_raft", 0.035,
             "capsized_boat", 0.02,
             "container", 0.02,
-            "oil_spill", 0.03);
+            "oil_spill", 0.03,
+            // an ocean drifter buoy held about 15 m down by its drogue moves with the current; used to check the model
+            "drifter_buoy", 0.001);
     private static final double DEFAULT_LEEWAY = 0.025;
 
     private static final double EARTH_RADIUS_KM = 6371.0088;
     private static final double METRES_PER_DEGREE = 111_195;
     private static final double START_RADIUS_KM = 0.5;
-    private static final double CURRENT_ERROR_MPS = 0.1;
+    /** Fitted to real buoys: with it the circle holds the buoy about nine times in ten (0.1 held it about 3 in 10). */
+    private static final double CURRENT_ERROR_MPS = 0.3;
     private static final double LEEWAY_ERROR_SHARE = 0.3;
     private static final double CONFIDENCE_DECAY_HOURS = 72;
 
