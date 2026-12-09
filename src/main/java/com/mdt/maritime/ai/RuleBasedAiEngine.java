@@ -1,0 +1,157 @@
+package com.mdt.maritime.ai;
+
+import com.mdt.maritime.ai.RuleBasedDetector.Found;
+import com.mdt.maritime.ai.RuleBasedDetector.Scene;
+import com.mdt.maritime.common.FileStorage;
+import com.mdt.maritime.common.LandMask;
+import com.mdt.maritime.image.SatelliteImage;
+import java.awt.image.BufferedImage;
+import java.awt.image.Raster;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+/** Finds objects by brightness, size and shape until a trained model is ready. See {@link RuleBasedDetector}. */
+@Component
+@ConditionalOnProperty(name = "maritime.ai.engine", havingValue = "rules", matchIfMissing = true)
+@RequiredArgsConstructor
+class RuleBasedAiEngine implements AiEngine {
+
+    /** Larger pictures are read at reduced detail, to keep memory use in bounds. */
+    private static final int MAX_SIDE = 3000;
+    private static final int MAX_MATCHES = 3;
+
+    /** Words an operator might type, and the labels they mean. */
+    private static final Map<String, String> WORDS = Map.ofEntries(
+            Map.entry("raft", "life_raft"), Map.entry("liferaft", "life_raft"), Map.entry("dinghy", "life_raft"),
+            Map.entry("oil", "oil_spill"), Map.entry("slick", "oil_spill"), Map.entry("spill", "oil_spill"),
+            Map.entry("container", "container"), Map.entry("box", "container"), Map.entry("cargo", "container"),
+            Map.entry("boat", "capsized_boat"), Map.entry("capsized", "capsized_boat"), Map.entry("hull", "capsized_boat"),
+            Map.entry("ship", "vessel"), Map.entry("vessel", "vessel"), Map.entry("tanker", "vessel"),
+            Map.entry("unknown", "unknown_object"), Map.entry("debris", "unknown_object"), Map.entry("object", "unknown_object"));
+
+    private final FileStorage files;
+    private final LandMask land;
+
+    @Override
+    public String modelName() {
+        return "rules-v1";
+    }
+
+    @Override
+    public List<Finding> detect(SatelliteImage image) {
+        return analyse(image).stream().map(Found::finding).toList();
+    }
+
+    @Override
+    public List<Finding> search(SatelliteImage image, String text, List<Path> references) {
+        List<Found> found = analyse(image);
+        if (text != null && !text.isBlank()) {
+            Set<String> wanted = labelsFor(text);
+            found = found.stream().filter(f -> wanted.contains(f.finding().label())).toList();
+        }
+        Double target = references.isEmpty() ? null : referenceAspect(references);
+        if (target == null) {
+            return found.stream().map(Found::finding).toList();
+        }
+        return found.stream()
+                .filter(f -> !f.finding().label().equals("oil_spill"))
+                .sorted(Comparator.comparingDouble(f -> Math.abs(Math.log(f.aspect() / target))))
+                .limit(MAX_MATCHES)
+                .map(f -> withReason(f, String.format(Locale.ROOT,
+                        "Shape closest to the reference picture%s: length ÷ width %.1f here, %.1f there",
+                        references.size() > 1 ? "s" : "", f.aspect(), target)))
+                .toList();
+    }
+
+    /** The labels a description asks for, e.g. "red life raft" asks for life_raft. */
+    static Set<String> labelsFor(String text) {
+        return java.util.Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^a-z]+"))
+                .map(WORDS::get).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    private static Finding withReason(Found f, String reason) {
+        Finding old = f.finding();
+        List<Explanation.Factor> factors = new ArrayList<>(old.explanation().factors());
+        factors.addFirst(new Explanation.Factor("match", reason));
+        return new Finding(old.label(), old.confidence(), old.lat(), old.lon(),
+                new Explanation(old.explanation().summary(), factors), old.outline());
+    }
+
+    private List<Found> analyse(SatelliteImage image) {
+        BufferedImage picture = read(files.path(image.getStoredPath()), MAX_SIDE);
+        Scene scene = new Scene(brightness(picture), picture.getWidth(), picture.getHeight(),
+                image.getMinLon(), image.getMinLat(), image.getMaxLon(), image.getMaxLat());
+        return RuleBasedDetector.find(scene, land);
+    }
+
+    /** The main object's length ÷ width, averaged over the reference pictures; null if none shows one clearly. */
+    private static Double referenceAspect(List<Path> references) {
+        double logSum = 0;
+        int n = 0;
+        for (Path p : references) {
+            BufferedImage img = read(p, 1000);
+            Double aspect = RuleBasedDetector.mainObjectAspect(brightness(img), img.getWidth(), img.getHeight());
+            if (aspect != null) {
+                logSum += Math.log(aspect);
+                n++;
+            }
+        }
+        return n == 0 ? null : Math.exp(logSum / n);
+    }
+
+    private static BufferedImage read(Path file, int maxSide) {
+        try (ImageInputStream in = ImageIO.createImageInputStream(file.toFile())) {
+            Iterator<ImageReader> readers = in == null ? null : ImageIO.getImageReaders(in);
+            if (readers == null || !readers.hasNext()) {
+                throw new IllegalArgumentException("Cannot read this picture format: " + file.getFileName());
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(in, true, true);
+                int step = Math.max(1, Math.ceilDiv(Math.max(reader.getWidth(0), reader.getHeight(0)), maxSide));
+                ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(step, step, 0, 0);
+                return reader.read(0, param);
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** One brightness value per pixel: the only band, or the average of red, green and blue. */
+    private static float[] brightness(BufferedImage img) {
+        Raster r = img.getRaster();
+        int w = img.getWidth();
+        int h = img.getHeight();
+        int bands = Math.min(3, r.getNumBands());
+        if (bands == 2) {
+            bands = 1; // grey plus transparency
+        }
+        float[] out = new float[w * h];
+        for (int b = 0; b < bands; b++) {
+            float[] band = r.getSamples(0, 0, w, h, b, (float[]) null);
+            for (int i = 0; i < out.length; i++) {
+                out[i] += band[i] / bands;
+            }
+        }
+        return out;
+    }
+}

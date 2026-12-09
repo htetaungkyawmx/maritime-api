@@ -1,0 +1,50 @@
+spring:
+  application:
+    name: maritime-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/maritime}
+    username: ${DB_USER:${user.name}}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate   # tables are created by Flyway, see db/migration
+  servlet:
+    multipart:
+      max-file-size: 512MB
+      max-request-size: 600MB
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  # Only this computer can reach the API. Put HTTPS in front before opening it up.
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${PORT:8080}
+  servlet:
+    session:
+      timeout: 8h
+      cookie:
+        same-site: strict
+
+springdoc:
+  swagger-ui:
+    csrf:
+      enabled: true
+
+maritime:
+  upload-dir: ${UPLOAD_DIR:./data/uploads}
+  first-login-file: ${FIRST_LOGIN_FILE:./data/first-login.txt}
+  alert-min-confidence: 0.7
+  allowed-origins: http://localhost:3000,http://localhost:5173
+  # rules: finds objects by brightness, size and shape (default). mock: random results, for tests.
+  ai:
+    engine: ${AI_ENGINE:rules}
+  mock-delay: 1500ms
+  weather:
+    # Sends the object's position to Open-Meteo. Its free service is for non-commercial use only:
+    # for commercial use, buy a key and switch to customer-api.open-meteo.com and customer-marine-api.open-meteo.com.
+    enabled: ${WEATHER_ENABLED:true}
+    forecast-url: ${WEATHER_FORECAST_URL:https://api.open-meteo.com/v1/forecast}
+    marine-url: ${WEATHER_MARINE_URL:https://marine-api.open-meteo.com/v1/marine}
+    api-key: ${WEATHER_API_KEY:}

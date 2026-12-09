@@ -1,0 +1,92 @@
+package com.mdt.maritime.image;
+
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.awt.image.Raster;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.Optional;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import lombok.extern.slf4j.Slf4j;
+
+/** A small PNG of a satellite image, for showing on the map. */
+@Slf4j
+final class Preview {
+
+    private static final int MAX_SIZE = 2048;
+
+    private Preview() {
+    }
+
+    /** Empty when Java cannot decode the picture, for example one with many spectral bands. */
+    static Optional<byte[]> png(Path file) {
+        try (ImageInputStream in = ImageIO.createImageInputStream(file.toFile())) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) {
+                return Optional.empty();
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(in, true, true);
+                int step = Math.max(1, Math.ceilDiv(Math.max(reader.getWidth(0), reader.getHeight(0)), MAX_SIZE));
+                ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(step, step, 0, 0);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                ImageIO.write(toRgb(reader.read(0, param)), "png", out);
+                return Optional.of(out.toByteArray());
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | RuntimeException e) {
+            log.info("No preview for {}: {}", file.getFileName(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static BufferedImage toRgb(BufferedImage src) {
+        BufferedImage rgb = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_RGB);
+        if (src.getColorModel().getComponentSize(0) <= 8) {
+            Graphics2D g = rgb.createGraphics();
+            g.drawImage(src, 0, 0, null);
+            g.dispose();
+            return rgb;
+        }
+        // Scientific data (16-bit, float) would look black: stretch the middle 96% of values to 0..255.
+        Raster raster = src.getRaster();
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int bands = raster.getNumBands() >= 3 ? 3 : 1;
+        int[] pixels = new int[w * h];
+        for (int band = 0; band < bands; band++) {
+            double[] values = raster.getSamples(0, 0, w, h, band, (double[]) null);
+            double[] sorted = Arrays.stream(values).filter(Double::isFinite).sorted().toArray();
+            if (sorted.length == 0) {
+                continue;
+            }
+            double low = sorted[(int) (sorted.length * 0.02)];
+            double high = sorted[(int) ((sorted.length - 1) * 0.98)];
+            for (int i = 0; i < values.length; i++) {
+                double scaled = high > low ? (values[i] - low) / (high - low) * 255 : 0;
+                int v = Double.isFinite(scaled) ? (int) Math.clamp(scaled, 0, 255) : 0;
+                pixels[i] |= bands == 1 ? v << 16 | v << 8 | v : v << (16 - 8 * band);
+            }
+        }
+        if (bands == 1) { // radar pictures are grey: a grey PNG is a third of the size
+            BufferedImage grey = new BufferedImage(w, h, BufferedImage.TYPE_BYTE_GRAY);
+            int[] levels = new int[pixels.length];
+            for (int i = 0; i < pixels.length; i++) {
+                levels[i] = pixels[i] & 0xff;
+            }
+            grey.getRaster().setSamples(0, 0, w, h, 0, levels);
+            return grey;
+        }
+        rgb.setRGB(0, 0, w, h, pixels, 0, w);
+        return rgb;
+    }
+}

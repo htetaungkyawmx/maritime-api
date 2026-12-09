@@ -1,0 +1,12 @@
+# The tests empty every table, so they use their own database.
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/maritime_test}
+maritime:
+  upload-dir: target/test-uploads
+  first-login-file: target/first-login.txt
+  ai:
+    engine: mock # predictable results
+  mock-delay: 200ms
+  weather:
+    enabled: false # tests never call the real service

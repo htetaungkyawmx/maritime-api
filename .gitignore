@@ -1,0 +1,12 @@
+target/
+data/
+.idea/
+*.iml
+.DS_Store
+
+# Secrets and local settings: never commit these
+.env
+.env.*
+*.pem
+*.key
+*.log
