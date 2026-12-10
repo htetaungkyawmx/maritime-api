@@ -51,8 +51,8 @@ echo "DB_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up --build
 ```
 
-The dashboard is at <http://localhost:8081> and the API at <http://localhost:8080>, both on this computer only. The
-first sign-in password is in the API's data volume:
+The dashboard is at <http://localhost:8081> and the API at <http://localhost:8080>, both on this computer only; set
+`WEB_PORT` or `API_PORT` in `.env` if those ports are taken. The first sign-in password is in the API's data volume:
 
 ```bash
 docker compose exec api cat /data/first-login.txt
