@@ -1,8 +1,11 @@
 package com.mdt.maritime.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import com.mdt.maritime.ai.RuleBasedDetector.Found;
@@ -108,6 +111,63 @@ class VisualSearchTest {
             assertThat(f.lon()).isBetween(104.0 + 600 * D, 104.0 + 800 * D);
             assertThat(f.lat()).isBetween(1.2 + (SIDE - 300) * D, 1.2 + (SIDE - 100) * D);
             assertThat(f.explanation().factors().getFirst().value()).startsWith("Stands out");
+        });
+    }
+
+    /** An object the detectors measured, with a 2 m wide outline of the given length. */
+    private static Found measured(int x, int y, double degreesPerPixel, double lengthM) {
+        double lat = 1.2 + (SIDE - y) * degreesPerPixel;
+        double lon = 104.0 + x * degreesPerPixel;
+        double dx = lengthM / 2 / (111_195 * Math.cos(Math.toRadians(lat)));
+        double dy = 1.0 / 111_195;
+        List<List<Double>> outline = List.of(List.of(lon - dx, lat - dy), List.of(lon + dx, lat - dy),
+                List.of(lon + dx, lat + dy), List.of(lon - dx, lat + dy), List.of(lon - dx, lat - dy));
+        return new Found(new AiEngine.Finding("vessel", 0.7, lat, lon,
+                new Explanation("Bright object", List.of(new Explanation.Factor("size", "About %.0f m".formatted(lengthM)))),
+                outline), 3);
+    }
+
+    @Test
+    void refusesThingsSmallerThanTwoPixelsWithoutAskingTheModel() {
+        assertThatThrownBy(() -> VisualSearch.run(clip, "m", rgb, IMAGE, NO_LAND, List.of(), "an orange life raft", List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot be seen")
+                .hasMessageContaining("its 10 m pixels")
+                .hasMessageContaining("pixels of 3 m or finer");
+        verify(clip, never()).images(anyList());
+        assertThat(VisualSearch.run(clip, "m", rgb, IMAGE, NO_LAND, List.of(), "a ship", List.of())).isEmpty();
+    }
+
+    @Test
+    void theLastNamedThingDecidesItsSizeAndLabel() {
+        assertThat(VisualSearch.thing("a ship's life raft")).hasValue(new VisualSearch.Thing("raft", 6.0));
+        assertThat(VisualSearch.thing("a life raft near a ship")).isEmpty();
+        assertThat(VisualSearch.thing("a person in the water")).hasValue(new VisualSearch.Thing("person", 2.0));
+        assertThat(VisualSearch.thing("an oil spill")).isEmpty();
+        assertThat(RuleBasedAiEngine.labelFor("a cargo ship")).isEqualTo("vessel");
+        assertThat(RuleBasedAiEngine.labelFor("an orange life raft")).isEqualTo("life_raft");
+        assertThat(RuleBasedAiEngine.labelFor("a person in the water")).isEqualTo("unknown_object");
+    }
+
+    @Test
+    void doesNotTakeAShipTheDetectorsMeasuredForALifeRaft() {
+        double d1 = 1.0 / 111_195;
+        SatelliteImage fine = SatelliteImage.builder().sensor(Sensor.EO)
+                .minLon(104.0).minLat(1.2).maxLon(104.0 + SIDE * d1).maxLat(1.2 + SIDE * d1).build();
+        when(clip.text(anyList())).thenAnswer(i -> {
+            List<String> prompts = i.getArgument(0);
+            return prompts.stream().map(p -> p.contains("life raft") ? new float[] {1, 0} : new float[] {0, 1}).toArray(float[][]::new);
+        });
+        paint(200, 200, 250);  // a 40 m ship: looks just as much like a raft to the model
+        paint(700, 700, 250);  // a 4 m raft
+
+        List<AiEngine.Finding> found = VisualSearch.run(clip, "m", rgb, fine, NO_LAND,
+                List.of(measured(205, 201, d1, 40), measured(705, 701, d1, 4)), "an orange life raft", List.of());
+
+        assertThat(found).singleElement().satisfies(f -> {
+            assertThat(f.label()).isEqualTo("life_raft");
+            assertThat(f.lon()).isBetween(104.0 + 650 * d1, 104.0 + 760 * d1);
+            assertThat(f.lat()).isBetween(1.2 + (SIDE - 760) * d1, 1.2 + (SIDE - 650) * d1);
         });
     }
 

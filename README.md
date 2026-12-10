@@ -213,6 +213,14 @@ the picture is optical or thermal:
   the picture by 4 robust standard deviations (median and MAD), or by 2 where the detectors also found an object.
   That second rule is what lets "a ship" find ships in a busy strait, where ships are too common for any one to
   stand out.
+- **Too small to see.** A thing must cover two pixels end to end. When the description's last noun is a person,
+  a life raft, a lifeboat, a container or another thing of known size (see `MAX_SIZE_M` in
+  [VisualSearch](src/main/java/com/mdt/maritime/ai/VisualSearch.java)) and the pixels are too coarse, the search
+  stops at once and says which pixel size it needs: 3 m or finer for a life raft, 1 m for a person. Before this,
+  "an orange life raft" on a 10 m picture gave 3 false alarms.
+- **Measured size.** An object the detectors measured as larger than the thing described (plus two pixels of blur)
+  is not taken for it, and neither is a square around it: a 40 m ship is not a life raft, however alike it looks.
+- The result's label comes from the description's last noun, so "a cargo ship" is a `vessel`, not a `container`.
 - Example pictures: squares closer to the examples than to the usual look of the picture.
 - Each result says how far it stood out, what it beat and by how much, and that nothing was retrained.
 - On radar, RemoteCLIP was unreliable in tests (it learnt from photos), so radar searches use the rules and keywords.
@@ -263,7 +271,7 @@ Single checks, not a validation:
 | Sentinel-2 optical, Singapore Strait, 22 Aug 2026 (19 × 14 km, 13% cloud in the scene) | 86 in 0.5 s | By eye, each one enlarged | 79 clearly ships or boats; 3 not (a small cloud, two structures on the shore the 500 m coastline misses); 4 too faint to tell. |
 | Landsat 8 thermal, Singapore Strait, 1 Jul 2026 (30 m, cloudy) | 7 warm spots, 1.7 to 3.9 K | Same picture's colour bands | All in the eastern anchorage, where ships lie; at 30 m the colour bands cannot confirm each one. |
 | RemoteCLIP search on the Sentinel-2 picture | "a ship": 19; "an oil spill", "an orange life raft": none | The detector's 86 | All 19 on detected ships; nothing else found. About 8 s per search on a Mac's GPU. |
-| RemoteCLIP search, same day, western part of the strait (17 × 13 km) | "a ship": 2; "an orange life raft": 3 | The detector's 115 | Both ships right. **All 3 "life rafts" are false alarms**: two are ships the detector found, one is open water. A life raft is far smaller than a 10 m pixel, so on these pictures any such result is wrong. Same results from the helper in Docker and outside it. |
+| RemoteCLIP search, same day, western part of the strait (17 × 13 km) | "a ship": 2; "an orange life raft": 3 | The detector's 115 | Both ships right. **All 3 "life rafts" were false alarms**: two ships the detector found, one patch of open water. A life raft is far smaller than a 10 m pixel. Same results from the helper in Docker and outside it. Since then such a search stops in under a second and says it needs pixels of 3 m or finer. |
 
 ### While in use
 

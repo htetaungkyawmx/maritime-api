@@ -76,6 +76,11 @@ class RuleBasedAiEngine implements AiEngine {
                     .toList();
             return VisualSearch.run(clip, model.get(), rgb, image, land, analyse(image), text, examples);
         }
+        if (text != null && VisualSearch.thing(text).isPresent()) {
+            BufferedImage picture = read(files.path(image.getStoredPath()), MAX_SIDE);
+            VisualSearch.requireVisible(text, (image.getMaxLon() - image.getMinLon()) * 111_195
+                    * Math.cos(Math.toRadians((image.getMinLat() + image.getMaxLat()) / 2)) / picture.getWidth());
+        }
         List<Found> found = analyse(image);
         if (text != null && !text.isBlank()) {
             Set<String> wanted = labelsFor(text);
@@ -93,6 +98,20 @@ class RuleBasedAiEngine implements AiEngine {
                         "Shape closest to the reference picture%s: length ÷ width %.1f here, %.1f there",
                         references.size() > 1 ? "s" : "", f.aspect(), target)))
                 .toList();
+    }
+
+    /** The label of the thing a description names: its last word with a meaning, so "a cargo ship" is a vessel. */
+    static String labelFor(String text) {
+        String label = "unknown_object";
+        for (String w : text.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
+            label = WORDS.getOrDefault(w, label);
+        }
+        return label;
+    }
+
+    /** Whether a word names a kind of thing, such as "ship" or "raft". */
+    static boolean names(String word) {
+        return WORDS.containsKey(word);
     }
 
     /** The labels a description asks for, e.g. "red life raft" asks for life_raft. */

@@ -12,6 +12,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -47,6 +49,24 @@ final class VisualSearch {
     /** How sharply a small lead in similarity to the examples becomes confidence. */
     static final double EXAMPLE_SHARPNESS = 30;
     private static final double METRES_PER_DEGREE = 111_195;
+    /** A thing must cover this many pixels end to end to be seen at all. */
+    static final double MIN_PIXELS = 2;
+    /**
+     * The largest size, in metres, of things a description may name. Anything smaller than {@link #MIN_PIXELS} pixels
+     * cannot be seen, so a search for it can only return false alarms: on 10 m pictures of the Singapore Strait, "an
+     * orange life raft" was found on two ships and on open water.
+     */
+    static final Map<String, Double> MAX_SIZE_M = Map.ofEntries(
+            Map.entry("person", 2.0), Map.entry("people", 2.0), Map.entry("persons", 2.0), Map.entry("swimmer", 2.0),
+            Map.entry("survivor", 2.0), Map.entry("survivors", 2.0), Map.entry("man", 2.0), Map.entry("woman", 2.0),
+            Map.entry("child", 2.0), Map.entry("diver", 2.0), Map.entry("lifebuoy", 2.0), Map.entry("buoy", 5.0),
+            Map.entry("raft", 6.0), Map.entry("rafts", 6.0), Map.entry("liferaft", 6.0), Map.entry("dinghy", 6.0),
+            Map.entry("kayak", 6.0), Map.entry("crocodile", 6.0), Map.entry("shark", 8.0), Map.entry("lifeboat", 10.0),
+            Map.entry("container", 12.2), Map.entry("containers", 12.2));
+
+    /** The thing a description names and the largest it can be. */
+    record Thing(String word, double maxM) {
+    }
 
     /** Ordinary scenes a tile is more likely to show than the thing searched for. */
     static final List<String> SCENES = List.of(
@@ -82,6 +102,57 @@ final class VisualSearch {
     }
 
     /**
+     * The thing a description names, if its size is known: its last word that names something, so "a ship's life
+     * raft" is a raft and "a life raft near a ship" is a ship, of any size.
+     */
+    static Optional<Thing> thing(String text) {
+        Thing thing = null;
+        for (String w : text.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
+            if (MAX_SIZE_M.containsKey(w)) {
+                thing = new Thing(w, MAX_SIZE_M.get(w));
+            } else if (RuleBasedAiEngine.names(w)) {
+                thing = null;
+            }
+        }
+        return Optional.ofNullable(thing);
+    }
+
+    /** Stops a search for something too small for these pixels, which could only return false alarms. */
+    static void requireVisible(String text, double metresPerPixel) {
+        if (text == null) {
+            return;
+        }
+        thing(text).filter(t -> t.maxM() < MIN_PIXELS * metresPerPixel).ifPresent(t -> {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "\"%s\" cannot be seen in this picture: a %s is at most %s m across, less than two of its %s m pixels "
+                            + "as searched, so any result would be a false alarm. Search a picture with pixels of %s m or "
+                            + "finer, or a smaller part of a large one.",
+                    text, t.word(), metres(t.maxM()), metres(metresPerPixel), metres(t.maxM() / MIN_PIXELS)));
+        });
+    }
+
+    private static String metres(double m) {
+        return m >= 3 || m == Math.rint(m) ? String.format(Locale.ROOT, "%.0f", m) : String.format(Locale.ROOT, "%.1f", m);
+    }
+
+    /** Length of an object from its outline of [lon, lat]: the longest distance between two of its corners. */
+    static double lengthM(AiEngine.Finding f) {
+        List<List<Double>> o = f.outline();
+        double longest = 0;
+        if (o == null) {
+            return longest;
+        }
+        for (int i = 0; i < o.size(); i++) {
+            for (int j = i + 1; j < o.size(); j++) {
+                double dy = (o.get(i).get(1) - o.get(j).get(1)) * METRES_PER_DEGREE;
+                double dx = (o.get(i).get(0) - o.get(j).get(0)) * METRES_PER_DEGREE * Math.cos(Math.toRadians(o.get(i).get(1)));
+                longest = Math.max(longest, Math.hypot(dx, dy));
+            }
+        }
+        return longest;
+    }
+
+    /**
      * @param rgb        the picture as 8-bit RGB, covering the image's bounds
      * @param candidates objects the rules found, each given its own tile
      * @param references example pictures as RGB; may be empty when text is given
@@ -90,6 +161,10 @@ final class VisualSearch {
                                       LandMask land, List<Found> candidates, String text, List<BufferedImage> references) {
         long started = System.nanoTime();
         Geo geo = new Geo(image, rgb.getWidth(), rgb.getHeight());
+        requireVisible(text, geo.metresPerPixel());
+        // the detectors measured each object: one far larger than the thing described is not it, however alike
+        double largest = text == null ? Double.MAX_VALUE
+                : thing(text).map(t -> t.maxM() + MIN_PIXELS * geo.metresPerPixel()).orElse(Double.MAX_VALUE);
         List<Tile> tiles = tiles(rgb, geo, land, candidates);
         if (tiles.isEmpty()) {
             return List.of();
@@ -147,9 +222,20 @@ final class VisualSearch {
         }
 
         int firstCandidate = tiles.size() - candidates.size();
+        List<double[]> tooBig = candidates.stream().filter(c -> lengthM(c.finding()) > largest)
+                .map(c -> new double[] {geo.x(c.finding().lon()), geo.y(c.finding().lat())}).toList();
         List<Scored> scored = new ArrayList<>();
         for (int t = 0; t < tiles.size(); t++) {
             Found confirms = t >= firstCandidate ? candidates.get(t - firstCandidate) : null;
+            if (confirms != null && lengthM(confirms.finding()) > largest) {
+                continue;
+            }
+            Tile tile = tiles.get(t);
+            if (confirms == null && tooBig.stream().anyMatch(c -> c[0] >= tile.x() && c[0] < tile.x() + tile.size()
+                    && c[1] >= tile.y() && c[1] < tile.y() + tile.size())) {
+                // the square holds an object the detectors measured as too big: that is what looks alike
+                continue;
+            }
             double needed = confirms != null ? CONFIRM_STANDOUT : MIN_STANDOUT;
             if (standout[t] < needed || fromText != null && fromText[t] < MIN_SHARE) {
                 continue;
@@ -187,7 +273,7 @@ final class VisualSearch {
         scored.sort(Comparator.comparingDouble(Scored::share).reversed());
 
         double seconds = (System.nanoTime() - started) / 1e9;
-        String label = RuleBasedAiEngine.labelsFor(text == null ? "" : text).stream().sorted().findFirst().orElse("unknown_object");
+        String label = text == null ? "unknown_object" : RuleBasedAiEngine.labelFor(text);
         boolean radar = image.getSensor() == Sensor.SAR;
         List<AiEngine.Finding> found = new ArrayList<>();
         List<Tile> kept = new ArrayList<>();
@@ -221,8 +307,8 @@ final class VisualSearch {
         }
         if (geo.metresPerPixel() > 3) {
             factors.add(new Explanation.Factor("detail", String.format(Locale.ROOT,
-                    "Pixels are %.0f m: anything smaller, such as a person or life raft, cannot be seen itself, only "
-                            + "what it changes around it", geo.metresPerPixel())));
+                    "Pixels are %.0f m: anything under %.0f m across, such as a person, a life raft or a container, "
+                            + "cannot be seen", geo.metresPerPixel(), MIN_PIXELS * geo.metresPerPixel())));
         }
         List<List<Double>> outline = List.of(geo.lonLat(t.x(), t.y()), geo.lonLat(t.x() + t.size(), t.y()),
                 geo.lonLat(t.x() + t.size(), t.y() + t.size()), geo.lonLat(t.x(), t.y() + t.size()), geo.lonLat(t.x(), t.y()));
