@@ -64,8 +64,8 @@ class VesselController {
                                @RequestParam(required = false) Instant to) {
         VesselService.History h = vessels.history(mmsi, from, to);
         String who = (h.name() == null ? "Unnamed ship" : h.name()) + " (MMSI " + mmsi + ")";
-        Kml k = new Kml(who, "%s%d AIS reports from %s to %s UTC".formatted(h.kind() == null ? "" : h.kind() + ". ",
-                h.reports(), h.first(), h.last()))
+        Kml k = new Kml(who, "%s%d AIS reports%s".formatted(h.kind() == null ? "" : h.kind() + ". ",
+                h.reports(), h.first() == null ? "" : ", " + com.mdt.maritime.common.Times.span(h.first(), h.last())))
                 .style("track", "ffffd47f", 3, null)
                 .style("event", "ff20b0ff", 2, null)
                 .style("seen", "ff7de35b", 2, null)

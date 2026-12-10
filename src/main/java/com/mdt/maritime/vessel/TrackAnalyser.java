@@ -5,6 +5,7 @@ import com.mdt.maritime.ai.Explanation.Factor;
 import com.mdt.maritime.ais.AisReport;
 import com.mdt.maritime.ais.ShipTypes;
 import com.mdt.maritime.common.LandMask;
+import com.mdt.maritime.common.Times;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -107,7 +108,7 @@ final class TrackAnalyser {
             double km = km(a.lat(), a.lon(), b.lat(), b.lon());
             double madeGood = km * 1000 / KN / 3600 / hours;
             List<Factor> factors = new ArrayList<>();
-            factors.add(new Factor("silent", "No AIS report for %s, from %s to %s UTC".formatted(duration(silent), a.at(), b.at())));
+            factors.add(new Factor("silent", "No AIS report for %s, from %s".formatted(duration(silent), Times.span(a.at(), b.at()))));
             factors.add(new Factor("last seen", place(a)));
             factors.add(new Factor("seen again", place(b)));
             double confidence = Math.clamp(0.45 + 0.03 * hours, 0.5, 0.75);
@@ -182,7 +183,7 @@ final class TrackAnalyser {
         double hours = time.toMillis() / 3.6e6;
         double confidence = Math.clamp(0.4 + 0.03 * hours, 0.45, 0.7);
         List<Factor> factors = new ArrayList<>();
-        factors.add(new Factor("time", "Under %.0f knots for %s, from %s to %s UTC".formatted(LOITER_KN, duration(time), a.at(), b.at())));
+        factors.add(new Factor("time", "Under %.0f knots for %s, from %s".formatted(LOITER_KN, duration(time), Times.span(a.at(), b.at()))));
         factors.add(new Factor("area", "Stayed within %s of %.4f, %.4f, more than %.0f km from land".formatted(
                 distance(Math.max(radius, 0.01)), lat, lon, AT_SEA_KM)));
         if (kind != null && FISHING.contains(kind)) {
@@ -255,9 +256,14 @@ final class TrackAnalyser {
                 Run r = open.get(pair);
                 if (!close.containsKey(pair) || t.isAfter(last)) {
                     open.remove(pair);
-                    Duration time = Duration.between(r.start(), r.end());
+                    // positions are held a while after a ship's last report; the meeting is only as long as both reported
+                    Instant end = r.end();
+                    for (Instant lastReport : List.of(tracks.get(pair.a()).getLast().at(), tracks.get(pair.b()).getLast().at())) {
+                        end = end.isAfter(lastReport) ? lastReport : end;
+                    }
+                    Duration time = Duration.between(r.start(), end);
                     if (time.compareTo(MEET_MIN) >= 0 && atSea(r.lat(), r.lon(), land)) {
-                        events.add(meeting(pair.a(), pair.b(), tracks, kinds, r.start(), r.end(), r.minM(), r.lat(), r.lon()));
+                        events.add(meeting(pair.a(), pair.b(), tracks, kinds, r.start(), end, r.minM(), r.lat(), r.lon()));
                     }
                 }
             }
@@ -274,8 +280,8 @@ final class TrackAnalyser {
         String kb = kinds.get(b);
         List<Factor> factors = new ArrayList<>();
         factors.add(new Factor("ships", "%s and %s".formatted(who(a, tracks.get(a), ka), who(b, tracks.get(b), kb))));
-        factors.add(new Factor("time", "Within %.0f m of each other, both under %.0f knots, for %s, from %s to %s UTC".formatted(
-                MEET_M, MEET_KN, duration(time), start, end)));
+        factors.add(new Factor("time", "Within %.0f m of each other, both under %.0f knots, for %s, from %s".formatted(
+                MEET_M, MEET_KN, duration(time), Times.span(start, end))));
         factors.add(new Factor("closest", "%s apart at the closest".formatted(distance(minM / 1000))));
         if ("tanker".equals(ka) || "tanker".equals(kb)) {
             confidence += 0.1;

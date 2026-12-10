@@ -137,7 +137,7 @@ class DriftController {
     private static String kml(DriftPrediction p, SearchArea.Plan plan) {
         String why = plan.explanation().factors().stream().map(f -> f.name() + ": " + f.value())
                 .reduce((a, b) -> a + "\n" + b).orElse("");
-        Kml k = new Kml("Search area " + plan.time() + " UTC", plan.explanation().summary() + "\n" + why)
+        Kml k = new Kml("Search area " + com.mdt.maritime.common.Times.utc(plan.time()), plan.explanation().summary() + "\n" + why)
                 .style("datum", "ff3d7aff", 2, null)
                 .style("drift", "ffffc85c", 3, null)
                 .style("square", "ff20b0ff", 3, "2620b0ff")

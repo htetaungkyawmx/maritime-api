@@ -75,6 +75,13 @@ class VesselApiTest extends ApiTest {
         postForm("/ais", form);
         assertThat(get("/vessels/events").body().size()).isEqualTo(before);
         assertThat(post("/vessels/analyses", java.util.Map.of()).body().get("added").asInt()).isZero();
+        // a check made with older rules or wording is brought up to date, not kept or doubled
+        int alerts = get("/alerts").body().size();
+        jdbc.update("update vessel_event set explanation = '{\"summary\":\"old\",\"factors\":[]}'::jsonb");
+        assertThat(post("/vessels/analyses", java.util.Map.of()).body().get("added").asInt()).isZero();
+        assertThat(get("/vessels/events").body()).hasSize(before)
+                .noneSatisfy(e -> assertThat(e.get("explanation").get("summary").asString()).isEqualTo("old"));
+        assertThat(get("/alerts").body().size()).as("no new alerts").isEqualTo(alerts);
 
         JsonNode quiet = get("/vessels/563000013").body();
         assertThat(quiet.get("name").asString()).isEqualTo("QUIET ONE");

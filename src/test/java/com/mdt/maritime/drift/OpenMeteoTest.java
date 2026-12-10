@@ -26,6 +26,7 @@ class OpenMeteoTest {
 
     private static final String FORECAST = "https://forecast.test/v1/forecast";
     private static final String MARINE = "https://marine.test/v1/marine";
+    private static final String HISTORICAL = "https://historical.test/v1/forecast";
     /** 2026-12-09 03:00 UTC */
     private static final long T0 = 1796785200L;
     private static final List<Place> TWO_PLACES = List.of(new Place(1.29621, 104.01089), new Place(1.2, 103.95));
@@ -34,7 +35,7 @@ class OpenMeteoTest {
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
 
     private OpenMeteo openMeteo(boolean enabled, String key) {
-        return new OpenMeteo(builder.build(), new MaritimeProperties.Weather(enabled, FORECAST, MARINE, key));
+        return new OpenMeteo(builder.build(), new MaritimeProperties.Weather(enabled, FORECAST, HISTORICAL, MARINE, key));
     }
 
     private static String wind(double lat, double lon, String times, String speeds) {
@@ -86,6 +87,19 @@ class OpenMeteoTest {
     }
 
     @Test
+    void hoursOlderThanTheForecastKeepsComeFromItsArchive() {
+        server.expect(requestTo(startsWith(FORECAST))).andRespond(withBadRequest().contentType(MediaType.APPLICATION_JSON)
+                .body("{\"reason\":\"Parameter 'start_hour' is out of allowed range from 2026-09-08 to 2026-12-25\",\"error\":true}"));
+        server.expect(requestTo(startsWith(HISTORICAL)))
+                .andExpect(queryParam("start_hour", "2026-12-09T03:00"))
+                .andRespond(withSuccess(wind(1, 104, BOTH_HOURS, "[5.0,6.0]"), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(startsWith(MARINE))).andRespond(withSuccess(current(1, 104), MediaType.APPLICATION_JSON));
+        Forecast f = openMeteo(true, "").hourly(List.of(new Place(1, 104)), Instant.ofEpochSecond(T0), 2);
+        server.verify();
+        assertThat(f.wind().getFirst().east()[0]).isCloseTo(5.0, within(1e-9));
+    }
+
+    @Test
     void oneDeliveredPlaceComesBackAsAnObjectAndNeedsNoKey() {
         server.expect(requestTo(not(containsString("apikey"))))
                 .andRespond(withSuccess(wind(1, 104, BOTH_HOURS, "[5.0,6.0]"), MediaType.APPLICATION_JSON));
@@ -120,11 +134,11 @@ class OpenMeteoTest {
     @Test
     void passesOnTheServicesReason() {
         server.expect(requestTo(startsWith(FORECAST))).andRespond(withBadRequest()
-                .body("{\"reason\":\"Parameter 'start_hour' is out of allowed range\",\"error\":true}")
+                .body("{\"reason\":\"The supplied API key is invalid.\",\"error\":true}")
                 .contentType(MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> openMeteo(true, null).hourly(TWO_PLACES, Instant.ofEpochSecond(T0), 2))
                 .isInstanceOf(WeatherSource.Unavailable.class)
-                .hasMessage("The weather service refused: Parameter 'start_hour' is out of allowed range");
+                .hasMessage("The weather service refused: The supplied API key is invalid.");
     }
 
     @Test

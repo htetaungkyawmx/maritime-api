@@ -70,7 +70,7 @@ class OpenMeteo implements WeatherSource {
             throw new IllegalArgumentException("No points to look up");
         }
         Instant first = start.truncatedTo(ChronoUnit.HOURS);
-        List<Series> wind = series(fetch(settings.forecastUrl(), points, first, hours, "wind_speed_10m,wind_direction_10m"),
+        List<Series> wind = series(air(points, first, hours, "wind_speed_10m,wind_direction_10m"),
                 "wind_speed_10m", "wind_direction_10m", true, first, hours);
         List<Series> current = series(fetch(settings.marineUrl(), points, first, hours, "ocean_current_velocity,ocean_current_direction"),
                 "ocean_current_velocity", "ocean_current_direction", false, first, hours);
@@ -88,7 +88,7 @@ class OpenMeteo implements WeatherSource {
             throw new Unavailable("Looking up sea conditions is turned off on this server");
         }
         Instant hour = at.truncatedTo(ChronoUnit.HOURS);
-        Reading air = new Reading(fetch(settings.forecastUrl(), List.of(place), hour, 1,
+        Reading air = new Reading(air(List.of(place), hour, 1,
                 "wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,visibility"), hour);
         Reading sea = new Reading(fetch(settings.marineUrl(), List.of(place), hour, 1,
                 "wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction,sea_surface_temperature"), hour);
@@ -134,6 +134,19 @@ class OpenMeteo implements WeatherSource {
             }
             JsonNode v = place.path("hourly").path(name).get(row);
             return v != null && v.isNumber() ? Math.round(v.asDouble() * toMps * 100) / 100.0 : null;
+        }
+    }
+
+    /** Wind and air, from the archive of past forecasts when the hours are older than the forecast service keeps. */
+    private JsonNode air(List<Place> points, Instant first, int hours, String variables) {
+        try {
+            return fetch(settings.forecastUrl(), points, first, hours, variables);
+        } catch (Unavailable e) {
+            String archive = settings.historicalUrl();
+            if (archive == null || archive.isBlank() || !String.valueOf(e.getMessage()).contains("out of allowed range")) {
+                throw e;
+            }
+            return fetch(archive, points, first, hours, variables);
         }
     }
 

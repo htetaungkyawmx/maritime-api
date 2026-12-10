@@ -266,17 +266,24 @@ public class VesselService {
         return tracks;
     }
 
-    /** Stores a new event; null if the same one is already stored. */
+    /**
+     * Stores a new event; null if the same one (kind, ship, start) is already stored. That one is brought up to date
+     * instead, so checking again after the rules or their wording change shows the new result without a new alert.
+     */
     private UUID store(Event e) {
         UUID id = UUID.randomUUID();
-        int added = jdbc.update("""
+        Boolean added = jdbc.queryForObject("""
                         insert into vessel_event (id, kind, mmsi, other_mmsi, name, started_at, ended_at, lat, lon, confidence,
                                                   explanation, created_at)
                         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as jsonb), now())
-                        on conflict do nothing""",
+                        on conflict (kind, mmsi, started_at, coalesce(other_mmsi, 0)) do update
+                            set name = excluded.name, ended_at = excluded.ended_at, lat = excluded.lat, lon = excluded.lon,
+                                confidence = excluded.confidence, explanation = excluded.explanation
+                        returning xmax = 0""",
+                Boolean.class,
                 id, e.kind().name(), e.mmsi(), e.otherMmsi(), e.name(), Timestamp.from(e.start()), Timestamp.from(e.end()),
                 e.lat(), e.lon(), e.confidence(), JSON.writeValueAsString(e.explanation()));
-        return added == 1 ? id : null;
+        return Boolean.TRUE.equals(added) ? id : null;
     }
 
     /** Without a time: everything AIS loaded covers, at most the last 31 days of it. */

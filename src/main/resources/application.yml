@@ -45,9 +45,12 @@ maritime:
   mock-delay: 1500ms
   weather:
     # Sends the object's position to Open-Meteo. Its free service is for non-commercial use only:
-    # for commercial use, buy a key and switch to customer-api.open-meteo.com and customer-marine-api.open-meteo.com.
+    # for commercial use, buy a key and switch to customer-api.open-meteo.com, customer-historical-forecast-api.open-meteo.com
+    # and customer-marine-api.open-meteo.com.
     enabled: ${WEATHER_ENABLED:true}
     forecast-url: ${WEATHER_FORECAST_URL:https://api.open-meteo.com/v1/forecast}
+    # wind and air for pictures older than the forecast service keeps (about 3 months)
+    historical-url: ${WEATHER_HISTORICAL_URL:https://historical-forecast-api.open-meteo.com/v1/forecast}
     marine-url: ${WEATHER_MARINE_URL:https://marine-api.open-meteo.com/v1/marine}
     api-key: ${WEATHER_API_KEY:}
   # Real Sentinel-1 radar pictures (Copernicus, ESA), terrain-corrected and served free by Microsoft Planetary

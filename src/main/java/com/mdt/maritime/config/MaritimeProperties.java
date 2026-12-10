@@ -24,8 +24,11 @@ public record MaritimeProperties(
     public record Clip(boolean enabled, String url) {
     }
 
-    /** Where drift predictions look up wind and current. */
-    public record Weather(boolean enabled, String forecastUrl, String marineUrl, String apiKey) {
+    /**
+     * Where drift predictions look up wind and current. The forecast service keeps about 3 months; older hours come
+     * from {@code historicalUrl}, its archive of past forecasts.
+     */
+    public record Weather(boolean enabled, String forecastUrl, String historicalUrl, String marineUrl, String apiKey) {
     }
 
     /** Where real Sentinel-1 radar pictures are searched for and cut out: Microsoft Planetary Computer. */

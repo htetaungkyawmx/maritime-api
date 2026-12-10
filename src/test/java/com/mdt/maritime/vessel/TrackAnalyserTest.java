@@ -81,7 +81,10 @@ class TrackAnalyserTest {
         assertThat(found).filteredOn(e -> e.kind() == Kind.MEETING).singleElement().satisfies(e -> {
             assertThat(e.mmsi()).isEqualTo(1);
             assertThat(e.otherMmsi()).isEqualTo(2);
-            assertThat(Duration.between(e.start(), e.end())).isGreaterThanOrEqualTo(Duration.ofHours(3));
+            // ends with the last reports, not 30 minutes later when their last positions stop being held
+            assertThat(e.start()).isEqualTo(T0);
+            assertThat(e.end()).isEqualTo(T0.plus(Duration.ofHours(4)));
+            assertThat(e.explanation().factors()).anySatisfy(f -> assertThat(f.value()).endsWith("for 4 h, from 2026-11-20 00:00 to 04:00 UTC"));
             assertThat(e.confidence()).isGreaterThanOrEqualTo(0.75);
             assertThat(e.explanation().factors()).anySatisfy(f -> assertThat(f.value()).contains("A tanker is involved"));
         });

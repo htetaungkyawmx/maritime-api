@@ -83,6 +83,7 @@ public final class DriftHindcast {
                 starts.stream().filter(Start::drogued).count(), starts.stream().filter(s -> !s.drogued()).count());
 
         MaritimeProperties.Weather settings = new MaritimeProperties.Weather(true,
+                "https://historical-forecast-api.open-meteo.com/v1/forecast",
                 "https://historical-forecast-api.open-meteo.com/v1/forecast", "https://marine-api.open-meteo.com/v1/marine", null);
         Cached cached = new Cached(new OpenMeteo(RestClient.builder().build(), settings), cache);
         DriftModel model = new DriftModel(new Coastline());

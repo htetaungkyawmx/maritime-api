@@ -430,6 +430,6 @@ It is for planning; the SAR mission coordinator decides.
 ## Settings
 
 `DB_URL`, `DB_USER`, `DB_PASSWORD`, `PORT`, `SERVER_ADDRESS`, `UPLOAD_DIR`, `FIRST_LOGIN_FILE`, `AI_ENGINE`,
-`WEATHER_ENABLED`, `WEATHER_API_KEY`, `WEATHER_FORECAST_URL`, `WEATHER_MARINE_URL`,
+`WEATHER_ENABLED`, `WEATHER_API_KEY`, `WEATHER_FORECAST_URL`, `WEATHER_HISTORICAL_URL` (wind and air for pictures older than about 3 months), `WEATHER_MARINE_URL`,
 `SENTINEL_ENABLED`, `SENTINEL_STAC_URL`, `SENTINEL_DATA_URL`, `DANISH_AIS_ENABLED`, `DANISH_AIS_URL`,
 `CLIP_ENABLED` (default true; off, searches use the rules), `CLIP_URL` (default `http://127.0.0.1:8090`)
