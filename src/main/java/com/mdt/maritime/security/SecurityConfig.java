@@ -15,16 +15,13 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
-import org.springframework.security.web.session.HttpSessionEventPublisher;
-import org.springframework.security.core.session.SessionRegistry;
-import org.springframework.security.core.session.SessionRegistryImpl;
 
 /** Cookie login for the dashboard. Answers with status codes instead of redirecting to a login page. */
 @Configuration
 class SecurityConfig {
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, LoginAttempts attempts, SessionRegistry sessions) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, LoginAttempts attempts) throws Exception {
         return http
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
@@ -44,25 +41,12 @@ class SecurityConfig {
                             attempts.failed(req.getParameter("username"), req.getRemoteAddr());
                             res.setStatus(HttpStatus.UNAUTHORIZED.value());
                         }))
-                // kept so that removing a user or resetting a password signs them out at once
-                .sessionManagement(s -> s.maximumSessions(-1).sessionRegistry(sessions)
-                        .expiredSessionStrategy(event -> event.getResponse().sendError(HttpStatus.UNAUTHORIZED.value())))
                 .logout(l -> l
                         .logoutUrl("/api/v1/auth/logout")
                         .logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
                 .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .requestCache(c -> c.disable())
                 .build();
-    }
-
-    @Bean
-    SessionRegistry sessionRegistry() {
-        return new SessionRegistryImpl();
-    }
-
-    @Bean
-    HttpSessionEventPublisher httpSessionEventPublisher() {
-        return new HttpSessionEventPublisher();
     }
 
     @Bean

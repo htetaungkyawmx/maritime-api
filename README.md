@@ -71,7 +71,9 @@ to search a 17 × 13 km picture, against about 5 s on a Mac's GPU outside Docker
 
 A new database gets one admin, `root`, with a random password written to `data/first-login.txt`. Admins add
 operators and other admins in the dashboard's Users tab. A new user, and a password an admin resets, gets a random
-password shown once; everyone can then choose their own (12 characters or more) under Account.
+password shown once; everyone can then choose their own (12 characters or more) under Account, which signs out
+their other sessions. Sessions are kept in PostgreSQL, so restarting the API signs no one out; one unused for 8 hours
+ends (`server.servlet.session.timeout`).
 
 | Endpoint | What it does |
 |---|---|
@@ -412,7 +414,7 @@ It is for planning; the SAR mission coordinator decides.
 
 - **HTTPS only with Docker's `https` profile.** Run on its own, the API listens on this computer only
   (`SERVER_ADDRESS`); put HTTPS in front before changing that.
-- Sign-in limits and sessions are kept in memory: a restart signs everyone out and forgets wrong passwords.
+- Wrong passwords are counted in memory: a restart forgets them, and two copies of the API would count apart.
 - Drift stops at the shore (`ashoreHour`), but the coastline can be about 500 m off.
 - Pictures must be GeoTIFF, PNG or JPG. NetCDF (`.nc`) is not read yet.
 - **Open-Meteo's free service is for non-commercial use only.** For commercial use, buy a key, set

@@ -34,7 +34,7 @@ class AuthController {
         return new Me(user.getName(), users.role(user.getName()));
     }
 
-    /** A wrong current password counts as a wrong sign-in. */
+    /** A wrong current password counts as a wrong sign-in. Signs out the user's other sessions. */
     @PostMapping("/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void changePassword(@RequestBody PasswordChange body, Principal user, HttpServletRequest request) {
@@ -42,7 +42,8 @@ class AuthController {
         if (!wait.isZero() && !wait.isNegative()) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong passwords. Try again later.");
         }
-        if (!users.changeOwnPassword(user.getName(), body.currentPassword(), body.newPassword())) {
+        String thisSession = request.getSession(false) == null ? null : request.getSession(false).getId();
+        if (!users.changeOwnPassword(user.getName(), body.currentPassword(), body.newPassword(), thisSession)) {
             attempts.failed(user.getName(), request.getRemoteAddr());
             throw Errors.badRequest("The current password is wrong");
         }

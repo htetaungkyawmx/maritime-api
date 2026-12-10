@@ -8,10 +8,8 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.security.core.session.SessionInformation;
-import org.springframework.security.core.session.SessionRegistry;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -39,7 +37,8 @@ class UserAccounts {
 
     private final JdbcClient jdbc;
     private final PasswordEncoder encoder;
-    private final SessionRegistry sessions;
+    /** Sign-in sessions, kept in the database (V10__sessions.sql) */
+    private final FindByIndexNameSessionRepository<?> sessions;
 
     /** 16 random bytes: 22 letters, digits, - and _. */
     static String randomPassword() {
@@ -97,9 +96,9 @@ class UserAccounts {
         signOut(username);
     }
 
-    /** @return false if the current password is wrong */
+    /** @return false if the current password is wrong; else the user's other sessions are signed out */
     @Transactional
-    boolean changeOwnPassword(String username, String current, String next) {
+    boolean changeOwnPassword(String username, String current, String next, String keepSessionId) {
         String hash = jdbc.sql("select password_hash from app_user where username = ?").param(username)
                 .query(String.class).optional().orElseThrow(() -> Errors.notFound("User", username));
         if (current == null || !encoder.matches(current, hash)) {
@@ -115,14 +114,11 @@ class UserAccounts {
             throw Errors.badRequest("The new password must not contain the username");
         }
         jdbc.sql("update app_user set password_hash = ? where username = ?").params(encoder.encode(next), username).update();
+        sessions.findByPrincipalName(username).keySet().stream().filter(id -> !id.equals(keepSessionId)).forEach(sessions::deleteById);
         return true;
     }
 
     private void signOut(String username) {
-        for (Object principal : sessions.getAllPrincipals()) {
-            if (principal instanceof UserDetails u && u.getUsername().equals(username)) {
-                sessions.getAllSessions(principal, false).forEach(SessionInformation::expireNow);
-            }
-        }
+        sessions.findByPrincipalName(username).keySet().forEach(sessions::deleteById);
     }
 }

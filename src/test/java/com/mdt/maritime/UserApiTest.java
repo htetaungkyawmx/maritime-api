@@ -63,11 +63,11 @@ class UserApiTest extends ApiTest {
         newBrowser(true);
         assertThat(login("kim", password).status()).isEqualTo(204);
         String kimsCookies = sessionHeaders().getFirst("Cookie");
-        assertThat(asKim(kimsCookies)).isEqualTo(200);
+        assertThat(meWith(kimsCookies)).isEqualTo(200);
 
         signInAsAdmin();
         assertThat(delete("/users/kim").status()).isEqualTo(204);
-        assertThat(asKim(kimsCookies)).isEqualTo(401);
+        assertThat(meWith(kimsCookies)).isEqualTo(401);
         newBrowser(true);
         assertThat(login("kim", password).status()).isEqualTo(401);
     }
@@ -82,10 +82,39 @@ class UserApiTest extends ApiTest {
 
         signInAsAdmin();
         JsonNode reset = post("/users/kim/password", Map.of()).body();
-        assertThat(asKim(kimsCookies)).isEqualTo(401);
+        assertThat(meWith(kimsCookies)).isEqualTo(401);
         newBrowser(true);
         assertThat(login("kim", first).status()).isEqualTo(401);
         assertThat(login("kim", reset.get("password").asString()).status()).isEqualTo(204);
+    }
+
+    @Test
+    void sessionsAreKeptInTheDatabaseAndRemovedWithTheUser() throws Exception {
+        assertThat(sessionsOf("operator")).isEqualTo(1);
+        signInAsAdmin();
+        String password = post("/users", Map.of("username", "kim", "role", "OPERATOR")).body().get("password").asString();
+        newBrowser(true);
+        assertThat(login("kim", password).status()).isEqualTo(204);
+        assertThat(sessionsOf("kim")).isEqualTo(1);
+        signInAsAdmin();
+        assertThat(delete("/users/kim").status()).isEqualTo(204);
+        assertThat(sessionsOf("kim")).isZero();
+    }
+
+    @Test
+    void changingYourPasswordSignsOutYourOtherSessions() throws Exception {
+        String elsewhere = sessionHeaders().getFirst("Cookie");
+        newBrowser(true);
+        assertThat(login(PASSWORD).status()).isEqualTo(204);
+        assertThat(sessionsOf("operator")).isEqualTo(2);
+        assertThat(post("/auth/password", Map.of("currentPassword", PASSWORD, "newPassword", "a-long-new-password")).status()).isEqualTo(204);
+        assertThat(get("/auth/me").status()).as("this session").isEqualTo(200);
+        assertThat(meWith(elsewhere)).as("the other session").isEqualTo(401);
+        assertThat(sessionsOf("operator")).isEqualTo(1);
+    }
+
+    private int sessionsOf(String username) {
+        return jdbc.queryForObject("select count(*) from spring_session where principal_name = ?", Integer.class, username);
     }
 
     @Test
@@ -99,7 +128,7 @@ class UserApiTest extends ApiTest {
         assertThat(login("a-long-new-password").status()).isEqualTo(204);
     }
 
-    private int asKim(String cookies) throws Exception {
+    private int meWith(String cookies) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort + "/api/v1/auth/me"))
                 .header("Cookie", cookies).GET().build();
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
