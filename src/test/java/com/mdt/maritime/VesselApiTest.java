@@ -50,6 +50,28 @@ class VesselApiTest extends ApiTest {
     }
 
     @Test
+    void aShipThatKeepsJumpingRaisesOneAlertWhileItIsOpen() {
+        // two transmitters sharing one MMSI, 30 km apart, heard in turn every 5 minutes for an hour
+        StringBuilder csv = new StringBuilder("MMSI,BaseDateTime,LAT,LON,SOG,COG,VesselName,VesselType\n");
+        for (int m = 0; m <= 60; m += 5) {
+            String at = T0.plusSeconds(m * 60L).toString().replace("Z", "");
+            csv.append(String.format(Locale.ROOT, "563000020,%s,1.3000,%.4f,10,90,TWO VOICES,70%n", at, m % 10 == 0 ? 105.7 : 105.97));
+        }
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", file("jumps.csv", csv.toString().getBytes(StandardCharsets.UTF_8)));
+        assertThat(postForm("/ais", form).status()).isEqualTo(201);
+
+        List<String> jumps = new ArrayList<>();
+        get("/vessels/events").body().forEach(e -> {
+            if (e.get("kind").asString().equals("POSITION_JUMP") && e.get("confidence").asDouble() >= 0.7) {
+                jumps.add(e.get("id").asString());
+            }
+        });
+        assertThat(jumps).hasSizeGreaterThan(5);
+        assertThat(suspicious()).filteredOn(a -> a.get("mmsi").asLong() == 563000020L).hasSize(1);
+    }
+
+    @Test
     void findsAMeetingAtSeaAndASilentShipOnceAisIsLoadedAndReconstructsEachShipsPast() {
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
         form.add("file", file("south-china-sea.csv", csv().getBytes(StandardCharsets.UTF_8)));

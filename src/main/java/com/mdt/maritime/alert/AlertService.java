@@ -66,7 +66,8 @@ class AlertService {
             raised.get().reword(message);
             return;
         }
-        if (e.getConfidence() < props.alertMinConfidence()) {
+        // one open alert per ship and kind: a faulty transmitter can jump every minute, and the ship's page lists them all
+        if (e.getConfidence() < props.alertMinConfidence() || alerts.openForSameShipAndKind(e.getId())) {
             return;
         }
         Alert saved = alerts.save(new Alert(e, Alert.Severity.MEDIUM, message));
