@@ -146,10 +146,11 @@ Every path starts with `/api/v1`.
 | `POST /images/{id}/ais/danish` | Fetches the Danish Maritime Authority's AIS for the hour around the picture; takes a few minutes |
 | `GET /ais` | AIS files loaded |
 | `GET /images/{id}/ais` | Each ship in the picture with its AIS verdict (`MATCHED`, `DARK`, `NO_AIS_DATA`), and the AIS ships in the picture |
-| `GET /vessels?from=&to=&bbox=` | Ships in the loaded AIS, those with findings first |
-| `GET /vessels/{mmsi}?from=&to=` | One ship's past: its track, findings, the satellite pictures that show it or not, and a timeline |
+| `GET /vessels?from=&to=&bbox=` | Ships in the loaded AIS with their risk score, most worth a look first |
+| `GET /vessels/{mmsi}?from=&to=` | One ship's past: its track, findings, the satellite pictures that show it or not, a timeline, its risk score with reasons, a written summary, and which findings have an alert |
 | `GET /vessels/{mmsi}/track.kml` | One ship's track, findings and satellite sightings as KML |
 | `GET /vessels/events?from=&to=&minConfidence=` | Behaviour worth a second look, most certain first |
+| `POST /vessels/events/{id}/alert` | Raises an alert for a finding however sure it is (an analyst's judgement); `204`, once only |
 | `POST /vessels/analyses` | Checks all AIS in `{"from", "to", "minLon", "minLat", "maxLon", "maxLat"}` (all optional) again; also runs after each AIS load |
 | `GET /alerts` | Alerts (`kind`: `HAZARD`, `DARK_VESSEL` or `SUSPICIOUS`) |
 | `POST /alerts/{id}/ack` | Marks an alert as seen |
@@ -347,6 +348,14 @@ Findings of 70% or more raise a `SUSPICIOUS` alert. The same finding is stored o
 **A ship's past** (`GET /vessels/{mmsi}`, and the Ships tab): its track, its findings, and each picture taken while
 it was in it. `SEEN` means a ship was found within 500 m of where its AIS put it at that moment; `NOT_SEEN` means none
 was, which on radar suggests a false AIS position for a large ship. The timeline puts all of it in order.
+
+**Risk score** ([RiskScore](src/main/java/com/mdt/maritime/vessel/RiskScore.java)): each kind of finding has a weight
+for how strongly it points at wrongdoing rather than an innocent cause — meeting at sea 0.9, changed identity 0.8, AIS
+gap 0.7, position jump 0.6, loitering 0.5 — and adds weight × confidence. Only the strongest finding of each kind
+counts, so many short gaps do not add up; kinds combine as independent signs, 1 − (1 − a)(1 − b)… High from 0.70,
+medium from 0.40. Satellite pictures are shown as evidence but not scored, as cloud can hide a ship. The **summary**
+([Briefing](src/main/java/com/mdt/maritime/vessel/Briefing.java)) is written only from the findings and pictures: a
+meeting with an AIS gap or a long stop is named as the pattern of a transfer at sea, to be confirmed.
 
 AIS from shore reaches about 40 nautical miles, and messages collide in busy waters, so gaps far out or in crowded
 anchorages are often the receivers', not the ship's. Each finding says so.

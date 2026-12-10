@@ -104,9 +104,36 @@ class VesselApiTest extends ApiTest {
         quiet.get("timeline").forEach(t -> timeline.add(t.get("what").asString()));
         assertThat(timeline).containsExactly("AIS", "AIS_GAP", "AIS");
 
+        // a risk score with its reasons, and a written account made only from what was found
+        assertThat(quiet.get("risk").get("parts").get(0).get("kind").asString()).isEqualTo("AIS_GAP");
+        assertThat(quiet.get("summary").asString()).startsWith("QUIET ONE (MMSI 563000013, cargo ship) sent 5 AIS reports from")
+                .contains("Worth a second look: AIS silent for 5 h at sea").contains("No satellite picture");
+        JsonNode dark = get("/vessels/563000011").body();
+        assertThat(dark.get("risk").get("parts").get(0).get("kind").asString()).isEqualTo("MEETING");
+        assertThat(dark.get("risk").get("score").asDouble()).isGreaterThanOrEqualTo(0.63);
+        assertThat(dark.get("summary").asString()).contains("met another ship at sea for 4 h", "with MMSI 563000012",
+                "transfer at sea (transshipment)", "mostly from the meeting at sea");
+
         List<String> ships = new ArrayList<>();
-        get("/vessels").body().forEach(v -> ships.add(v.get("mmsi").asString()));
+        List<Double> risks = new ArrayList<>();
+        get("/vessels").body().forEach(v -> {
+            ships.add(v.get("mmsi").asString());
+            risks.add(v.get("risk").asDouble());
+        });
         assertThat(ships).containsExactlyInAnyOrder("563000011", "563000012", "563000013");
+        assertThat(risks).as("most worth a look first").isSortedAccordingTo(java.util.Comparator.reverseOrder());
         assertThat(get("/vessels/123456789").status()).isEqualTo(404);
+
+        // an analyst raises an alert for a finding with none, once however often asked
+        String meeting = dark.get("events").valueStream().filter(e -> e.get("kind").asString().equals("MEETING"))
+                .findFirst().orElseThrow().get("id").asString();
+        jdbc.update("delete from alert where event_id = ?::uuid", meeting);
+        assertThat(get("/vessels/563000011").body().get("alerted").toString()).doesNotContain(meeting);
+        int open = get("/alerts").body().size();
+        assertThat(post("/vessels/events/" + meeting + "/alert", java.util.Map.of()).status()).isEqualTo(204);
+        assertThat(post("/vessels/events/" + meeting + "/alert", java.util.Map.of()).status()).isEqualTo(204);
+        assertThat(get("/alerts").body().size()).isEqualTo(open + 1);
+        assertThat(get("/vessels/563000011").body().get("alerted").toString()).contains(meeting);
+        assertThat(post("/vessels/events/" + java.util.UUID.randomUUID() + "/alert", java.util.Map.of()).status()).isEqualTo(404);
     }
 }
