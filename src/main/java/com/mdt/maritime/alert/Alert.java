@@ -66,6 +66,16 @@ public class Alert {
         this.createdAt = Instant.now();
     }
 
+    /**
+     * The behaviour was checked again: an open alert says what the newest check found. One already acknowledged keeps
+     * the words the operator saw.
+     */
+    void reword(String newMessage) {
+        if (acknowledgedAt == null) {
+            message = newMessage;
+        }
+    }
+
     /** The first person to acknowledge stays on record. */
     void acknowledge(String by) {
         if (acknowledgedAt == null) {

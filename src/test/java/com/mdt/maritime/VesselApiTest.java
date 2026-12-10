@@ -78,10 +78,22 @@ class VesselApiTest extends ApiTest {
         // a check made with older rules or wording is brought up to date, not kept or doubled
         int alerts = get("/alerts").body().size();
         jdbc.update("update vessel_event set explanation = '{\"summary\":\"old\",\"factors\":[]}'::jsonb");
+        jdbc.update("update alert set message = 'old' where kind = 'SUSPICIOUS'");
+        String gap = suspicious().stream().filter(a -> a.get("mmsi").asLong() == 563000013L).findFirst().orElseThrow()
+                .get("id").asString();
+        assertThat(post("/alerts/" + gap + "/ack", java.util.Map.of()).status()).isEqualTo(200);
         assertThat(post("/vessels/analyses", java.util.Map.of()).body().get("added").asInt()).isZero();
         assertThat(get("/vessels/events").body()).hasSize(before)
                 .noneSatisfy(e -> assertThat(e.get("explanation").get("summary").asString()).isEqualTo("old"));
         assertThat(get("/alerts").body().size()).as("no new alerts").isEqualTo(alerts);
+        // an open alert says what the newest check found; one already acknowledged keeps what the operator saw
+        assertThat(suspicious()).anySatisfy(a -> {
+            assertThat(a.get("mmsi").asLong()).isEqualTo(563000011L);
+            assertThat(a.get("message").asString()).startsWith("Meeting: Met another ship at sea");
+        }).anySatisfy(a -> {
+            assertThat(a.get("id").asString()).isEqualTo(gap);
+            assertThat(a.get("message").asString()).isEqualTo("old");
+        });
 
         JsonNode quiet = get("/vessels/563000013").body();
         assertThat(quiet.get("name").asString()).isEqualTo("QUIET ONE");

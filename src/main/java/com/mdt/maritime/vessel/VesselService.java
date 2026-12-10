@@ -92,11 +92,12 @@ public class VesselService {
         int added = 0;
         for (Event e : found) {
             byKind.merge(e.kind().name(), 1, Integer::sum);
-            UUID id = store(e);
-            if (id != null) {
+            Stored stored = store(e);
+            if (stored.added()) {
                 added++;
-                publisher.publishEvent(new SuspiciousBehaviour(events.findById(id).orElseThrow()));
             }
+            // also when checked again: an open alert about it then says what this check found
+            publisher.publishEvent(new SuspiciousBehaviour(events.findById(stored.id()).orElseThrow()));
         }
         return new Analysis(tracks.size(), reports, byKind, added, range[0], range[1]);
     }
@@ -266,24 +267,25 @@ public class VesselService {
         return tracks;
     }
 
+    private record Stored(UUID id, boolean added) {
+    }
+
     /**
-     * Stores a new event; null if the same one (kind, ship, start) is already stored. That one is brought up to date
-     * instead, so checking again after the rules or their wording change shows the new result without a new alert.
+     * Stores a new event. If the same one (kind, ship, start) is already stored, that one is brought up to date
+     * instead, so checking again after the rules or their wording change shows the new result, not a second event.
      */
-    private UUID store(Event e) {
-        UUID id = UUID.randomUUID();
-        Boolean added = jdbc.queryForObject("""
+    private Stored store(Event e) {
+        return jdbc.queryForObject("""
                         insert into vessel_event (id, kind, mmsi, other_mmsi, name, started_at, ended_at, lat, lon, confidence,
                                                   explanation, created_at)
                         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as jsonb), now())
                         on conflict (kind, mmsi, started_at, coalesce(other_mmsi, 0)) do update
                             set name = excluded.name, ended_at = excluded.ended_at, lat = excluded.lat, lon = excluded.lon,
                                 confidence = excluded.confidence, explanation = excluded.explanation
-                        returning xmax = 0""",
-                Boolean.class,
-                id, e.kind().name(), e.mmsi(), e.otherMmsi(), e.name(), Timestamp.from(e.start()), Timestamp.from(e.end()),
+                        returning id, xmax = 0 as added""",
+                (rs, n) -> new Stored(rs.getObject("id", UUID.class), rs.getBoolean("added")),
+                UUID.randomUUID(), e.kind().name(), e.mmsi(), e.otherMmsi(), e.name(), Timestamp.from(e.start()), Timestamp.from(e.end()),
                 e.lat(), e.lon(), e.confidence(), JSON.writeValueAsString(e.explanation()));
-        return Boolean.TRUE.equals(added) ? id : null;
     }
 
     /** Without a time: everything AIS loaded covers, at most the last 31 days of it. */

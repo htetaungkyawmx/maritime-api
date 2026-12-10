@@ -19,7 +19,7 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
 
     boolean existsByDetection_IdAndKind(UUID detectionId, Alert.Kind kind);
 
-    boolean existsByEvent_Id(UUID eventId);
+    Optional<Alert> findByEvent_Id(UUID eventId);
 
     @Override
     @EntityGraph(attributePaths = {"detection", "event"})

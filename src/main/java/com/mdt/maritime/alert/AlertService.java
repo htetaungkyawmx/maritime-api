@@ -7,6 +7,7 @@ import com.mdt.maritime.detection.DetectionSaved;
 import com.mdt.maritime.vessel.SuspiciousBehaviour;
 import com.mdt.maritime.vessel.VesselEvent;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -42,11 +43,16 @@ class AlertService {
     @EventListener
     void onSuspicious(SuspiciousBehaviour found) {
         VesselEvent e = found.event();
-        if (e.getConfidence() < props.alertMinConfidence() || alerts.existsByEvent_Id(e.getId())) {
-            return;
-        }
         String message = String.format(Locale.ROOT, "%s: %s%s, MMSI %d (%.0f%% confidence)", e.kindInWords(),
                 e.getExplanation().summary(), e.getName() == null ? "" : " — " + e.getName(), e.getMmsi(), e.getConfidence() * 100);
+        Optional<Alert> raised = alerts.findByEvent_Id(e.getId());
+        if (raised.isPresent()) {
+            raised.get().reword(message);
+            return;
+        }
+        if (e.getConfidence() < props.alertMinConfidence()) {
+            return;
+        }
         Alert saved = alerts.save(new Alert(e, Alert.Severity.MEDIUM, message));
         events.publishEvent(new AlertRaised(AlertResponse.from(saved)));
     }
