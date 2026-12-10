@@ -59,7 +59,8 @@ docker compose exec api cat /data/first-login.txt
 ```
 
 To search pictures by description too, put the RemoteCLIP model in `ai-service/models` (see
-[ai-service/README.md](ai-service/README.md)) and add `--profile search`. It runs on the CPU, about 7 s per search.
+[ai-service/README.md](ai-service/README.md)) and add `--profile search`. In Docker it runs on the CPU: about 22 s
+to search a 17 × 13 km picture, against about 5 s on a Mac's GPU outside Docker. The image is 1.4 GB.
 `.env` holds the database password: never commit it.
 
 ## Sign in
@@ -261,7 +262,8 @@ Single checks, not a validation:
 | Sentinel-1 radar, Singapore Strait, 8 Dec 2026 (22 × 18 km) | 169 | Nothing free | Almost all ships at anchor or in the lanes, by eye. |
 | Sentinel-2 optical, Singapore Strait, 22 Aug 2026 (19 × 14 km, 13% cloud in the scene) | 86 in 0.5 s | By eye, each one enlarged | 79 clearly ships or boats; 3 not (a small cloud, two structures on the shore the 500 m coastline misses); 4 too faint to tell. |
 | Landsat 8 thermal, Singapore Strait, 1 Jul 2026 (30 m, cloudy) | 7 warm spots, 1.7 to 3.9 K | Same picture's colour bands | All in the eastern anchorage, where ships lie; at 30 m the colour bands cannot confirm each one. |
-| RemoteCLIP search on the Sentinel-2 picture | "a ship": 18; "an oil spill", "an orange life raft": none | The detector's 86 | All 18 on detected ships; nothing else found. A life raft is far smaller than a 10 m pixel. About 7 s per search. |
+| RemoteCLIP search on the Sentinel-2 picture | "a ship": 19; "an oil spill", "an orange life raft": none | The detector's 86 | All 19 on detected ships; nothing else found. About 8 s per search on a Mac's GPU. |
+| RemoteCLIP search, same day, western part of the strait (17 × 13 km) | "a ship": 2; "an orange life raft": 3 | The detector's 115 | Both ships right. **All 3 "life rafts" are false alarms**: two are ships the detector found, one is open water. A life raft is far smaller than a 10 m pixel, so on these pictures any such result is wrong. Same results from the helper in Docker and outside it. |
 
 ### While in use
 
