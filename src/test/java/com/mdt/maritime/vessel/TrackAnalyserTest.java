@@ -40,6 +40,37 @@ class TrackAnalyserTest {
         return TrackAnalyser.analyse(byShip, LAND);
     }
 
+    /** AIS received for 1.0–1.4°N, 104.0–104.6°E all day, as when a day is loaded for one area. */
+    private static final TrackAnalyser.Listened ONE_AREA = TrackAnalyser.Listened.of(List.of(
+            new TrackAnalyser.Area(T0, T0.plus(Duration.ofDays(1)), 1.0, 104.0, 1.4, 104.6)));
+
+    private static List<Event> gaps(List<AisReport> track) {
+        return TrackAnalyser.gaps(track, LAND, ONE_AREA);
+    }
+
+    @Test
+    void aShipThatLeftTheAreaReceivedIsNotTakenForSilence() {
+        // last heard 1 km inside the east edge at 12 knots, heard again there three hours later
+        List<AisReport> ferry = new ArrayList<>(sail(1, "FERRY", "60", 1.2, 104.59, 12, 0, 0, 1));
+        ferry.addAll(sail(1, "FERRY", "60", 1.2, 104.59, 12, 180, 180, 1));
+        assertThat(gaps(ferry)).isEmpty();
+
+        // well inside, but at 12 knots five hours is enough to go out and come back
+        List<AisReport> fast = new ArrayList<>(sail(2, "FAST", "70", 1.2, 104.3, 12, 0, 0, 1));
+        fast.addAll(sail(2, "FAST", "70", 1.2, 104.3, 12, 300, 300, 1));
+        assertThat(gaps(fast)).isEmpty();
+        assertThat(TrackAnalyser.gaps(fast, LAND)).as("with AIS heard everywhere").hasSize(1);
+    }
+
+    @Test
+    void aShipSilentAtAnchorWellInsideTheAreaReceivedIsAGap() {
+        List<AisReport> anchored = new ArrayList<>(sail(3, "WAITING", "80", 1.2, 104.3, 0, 0, 60, 3));
+        anchored.addAll(sail(3, "WAITING", "80", 1.2, 104.3, 0, 360, 420, 3));
+
+        assertThat(gaps(anchored)).singleElement().satisfies(e -> assertThat(e.explanation().factors())
+                .anySatisfy(f -> assertThat(f.value()).startsWith("Went silent 22.2 km and came back 22.2 km inside the area")));
+    }
+
     @Test
     void ordinaryTrafficRaisesNothing() {
         assertThat(analyse(sail(1, "OCEAN STAR", "70", 1.2, 104.3, 12, 0, 600, 3),

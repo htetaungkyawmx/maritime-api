@@ -1,5 +1,6 @@
 package com.mdt.maritime.ais;
 
+import com.mdt.maritime.common.BoundingBox;
 import com.mdt.maritime.common.Errors;
 import com.mdt.maritime.config.MaritimeProperties;
 import com.mdt.maritime.image.SatelliteImage;
@@ -78,6 +79,49 @@ class DanishAis {
         double margin = AisService.SEARCH_MARGIN_DEG;
         return new AisCsv.Window(image.getCapturedAt().minus(AisMatcher.WINDOW), image.getCapturedAt().plus(AisMatcher.WINDOW),
                 image.getMinLon() - margin, image.getMinLat() - margin, image.getMaxLon() + margin, image.getMaxLat() + margin);
+    }
+
+    /** Largest area one day may be loaded for: about 100 km a side keeps a day of a busy strait in hand. */
+    static final double MAX_SIDE_KM = 100;
+    /** One report per ship a minute is plenty for its track and behaviour. */
+    static final Duration EVERY = Duration.ofMinutes(1);
+
+    /**
+     * Loads a whole UTC day of positions in one area, for ships' behaviour: stops, meetings and gaps take hours to
+     * show. May take a few minutes, most of it downloading.
+     */
+    AisImportResponse loadDay(LocalDate day, BoundingBox area, String user) throws IOException {
+        if (!settings.enabled()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Fetching Danish AIS is turned off on this server (maritime.danish-ais.enabled)");
+        }
+        if (!covers(area.minLat(), area.minLon()) || !covers(area.maxLat(), area.maxLon())) {
+            throw Errors.badRequest("The Danish Maritime Authority's AIS covers Danish waters only (%.1f–%.1f°N, %.1f–%.1f°E)"
+                    .formatted(MIN_LAT, MAX_LAT, MIN_LON, MAX_LON));
+        }
+        double midLat = Math.toRadians((area.minLat() + area.maxLat()) / 2);
+        double wide = (area.maxLon() - area.minLon()) * 111.195 * Math.cos(midLat);
+        double high = (area.maxLat() - area.minLat()) * 111.195;
+        if (wide > MAX_SIDE_KM || high > MAX_SIDE_KM) {
+            throw Errors.badRequest("Choose an area at most %.0f km across; this one is %.0f km × %.0f km"
+                    .formatted(MAX_SIDE_KM, wide, high));
+        }
+        if (!day.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+            throw Errors.badRequest("Choose a day before today: each day's AIS is published a day or two later");
+        }
+        String file = "aisdk-" + day + ".zip";
+        Instant from = day.atStartOfDay(ZoneOffset.UTC).toInstant();
+        AisCsv.Window window = new AisCsv.Window(from, from.plus(Duration.ofDays(1)).minusMillis(1), area.minLon(), area.minLat(),
+                area.maxLon(), area.maxLat());
+        long started = System.nanoTime();
+        try (InputStream in = AisFiles.firstCsv(opener.open(file))) {
+            AisImportResponse loaded = ais.load("Danish Maritime Authority %s, %.2f–%.2f°N %.2f–%.2f°E".formatted(file,
+                    area.minLat(), area.maxLat(), area.minLon(), area.maxLon()), in, window, EVERY, user);
+            log.info("Read {} for {} in {} s", file, area, (System.nanoTime() - started) / 1_000_000_000);
+            return loaded;
+        } catch (AisCsv.Unreadable e) {
+            throw Errors.badRequest(file + ": " + e.getMessage());
+        }
     }
 
     /** Loads the positions around one picture; may take a few minutes, most of it downloading. */

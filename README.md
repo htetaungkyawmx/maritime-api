@@ -19,7 +19,7 @@ tracks backed by the pictures, predicts where objects drift, and raises alerts.
 | Optical pictures | Sentinel-2 L2A true colour (Copernicus, ESA), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a) | Free, no account. 10 m pixels, by day; clouds hide the sea. Each place every 5 days. Same credit as Sentinel-1. |
 | Thermal pictures | Landsat 8 and 9 Collection 2 surface temperature, band 10 (USGS), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/landsat-c2-l2) | Free, public domain. Measured at 100 m, delivered at 30 m. Each place every 8 days. Kelvin = value × 0.00341802 + 149. |
 | Search by words or pictures | [RemoteCLIP](https://github.com/ChenDelong1999/RemoteCLIP) ViT-B-32 | Apache-2.0. Runs on this computer through [ai-service](ai-service/README.md); optional. |
-| AIS ship positions | [Danish Maritime Authority](https://www.dma.dk/safety-at-sea/navigational-information/ais-data) ([files](http://aisdata.ais.dk/)) | Free, Danish waters only. One ZIP per day, about 600 MB. Fetched for one picture at a time; only ships near it are kept. |
+| AIS ship positions | [Danish Maritime Authority](https://www.dma.dk/safety-at-sea/navigational-information/ais-data) ([files](http://aisdata.ais.dk/)) | Free, Danish waters only. One ZIP per day, about 600 MB. Fetched for one picture at a time, or a whole day for one area; only ships there are kept. |
 | AIS ship positions | Your own CSV or ZIP | NOAA MarineCadastre and Danish files work as they are. For other places, from your AIS provider. |
 | Wind, waves, currents | [Open-Meteo](https://open-meteo.com/) | CC BY 4.0. The free service is for non-commercial use only. |
 | Coastline | The earth-lands-500m map of the geo-maps project, packed by [tools/build_coastline.py](tools/build_coastline.py) | About 500 m accurate: harbours and piers are often missing. |
@@ -144,6 +144,7 @@ Every path starts with `/api/v1`.
 | `GET /detections/{id}/closeup?size=320&color=ff7a3d` | The picture around the object, enlarged, with corner marks and a scale bar (PNG) |
 | `POST /ais` | Loads AIS positions from a CSV or ZIP (`file`), then checks the pictures they reach for dark vessels |
 | `POST /images/{id}/ais/danish` | Fetches the Danish Maritime Authority's AIS for the hour around the picture; takes a few minutes |
+| `POST /ais/danish` | Fetches a whole UTC day of the authority's AIS for one area up to 100 km across (`{"day": "2026-12-06", "minLon": 10.3, "minLat": 57.45, "maxLon": 11.0, "maxLat": 57.95}`), one report per ship a minute, for ships' behaviour; about a minute |
 | `GET /ais` | AIS files loaded |
 | `GET /images/{id}/ais` | Each ship in the picture with its AIS verdict (`MATCHED`, `DARK`, `NO_AIS_DATA`), and the AIS ships in the picture |
 | `GET /vessels?from=&to=&bbox=` | Ships in the loaded AIS with their risk score, most worth a look first |
@@ -288,6 +289,8 @@ Single checks, not a validation:
 | Picture | Found | Checked against | Result |
 |---|---|---|---|
 | Sentinel-1 radar, Skagen, 6 Dec 2026 (24 × 22 km) | 26 ships, 8 smaller returns | Danish AIS for that hour | All 11 large, bright ones matched an AIS ship, 30 to 440 m from its report. 6 of 15 fainter ones matched; the other 9 are boats that need not carry AIS, a barge, harbour objects or false alarms. |
+| Sentinel-1 radar, Skagen, 6 Dec 2026, 05:40 and 16:53 UTC (18 × 14 km each) | 15 and 16 | A whole day of Danish AIS for the area around (248 ships) | 9 and 10 matched an AIS ship, 11 to 173 m from its report; 6 each with no AIS ship near, 3 of them sure enough for an alert. |
+| Ship behaviour, the same day of AIS (57.45–57.95°N, 10.30–11.00°E, 118,686 reports kept) | 8 meetings, 13 long stops, 20 position jumps, no AIS gaps | The ships' own tracks | The meetings and stops are bunker tankers (AMAK SWAN, COPENHAGEN) refuelling ships at Skagen anchorage: real ship-to-ship transfers, and lawful there. The jumps come from 3 transmitters, one moving at 115 to 140 knots for 15 minutes (an aircraft or a fault). 13 gaps found at first were all ships leaving the area loaded, such as ferries into Frederikshavn just outside it; gaps now count only well inside it. |
 | Sentinel-1 radar, Singapore Strait, 8 Dec 2026 (22 × 18 km) | 169 | Nothing free | Almost all ships at anchor or in the lanes, by eye. |
 | Sentinel-2 optical, Singapore Strait, 22 Aug 2026 (19 × 14 km, 13% cloud in the scene) | 86 in 0.5 s | By eye, each one enlarged | 79 clearly ships or boats; 3 not (a small cloud, two structures on the shore the 500 m coastline misses); 4 too faint to tell. |
 | Landsat 8 thermal, Singapore Strait, 1 Jul 2026 (30 m, cloudy) | 7 warm spots, 1.7 to 3.9 K | Same picture's colour bands | All in the eastern anchorage, where ships lie; at 30 m the colour bands cannot confirm each one. |
@@ -322,6 +325,7 @@ checked again after every analysis and every AIS load.
 **Danish AIS** (`POST /images/{id}/ais/danish`): the authority's day file is read as it downloads, and only positions
 within 0.2° of the picture and an hour of it are kept; nothing else is stored. A picture near midnight reads both
 days. The import counts as covering that whole area and hour, so a ship with no AIS there is dark, not unknown.
+For behaviour, `POST /ais/danish` keeps a whole day in one area instead: stops, meetings and gaps take hours to show.
 
 ## Ship behaviour
 
@@ -330,7 +334,7 @@ is loaded. Each finding says why, with the numbers, how sure it is, and what els
 
 | Finding | When | Confidence |
 |---|---|---|
-| `AIS_GAP` | No report for 2 hours or more, with both ends more than 5 km from land | 50% for 2 h, rising to 75%; +10% if it was under way but hardly moved while silent; −15% for tugs, pilots, military and other service ships |
+| `AIS_GAP` | No report for 2 hours or more, with both ends more than 5 km from land, at least 2 km inside the area the AIS was received for, and too far in to have sailed out and back at the pace it was making (AIS loaded for one area cannot tell silence from a ship that left it) | 50% for 2 h, rising to 75%; +10% if it was under way but hardly moved while silent; −15% for tugs, pilots, military and other service ships |
 | `LOITERING` | Under 2 knots for 3 hours or more, within 5 km, more than 5 km from land | 45% to 70%; −15% for fishing boats. Service ships are skipped |
 | `MEETING` | Two ships within 500 m, both under 3 knots, for an hour or more, more than 5 km from land: how ship-to-ship transfers look | 55% to 80%; +10% if one is a tanker; −15% for two fishing boats. Tugs and other service ships are skipped |
 | `POSITION_JUMP` | Two reports further apart than 50 knots allows, and 2 km or more | 60% to 90%: false positions, a faulty GPS, or two ships sharing an MMSI |
@@ -355,7 +359,8 @@ gap 0.7, position jump 0.6, loitering 0.5 — and adds weight × confidence. Onl
 counts, so many short gaps do not add up; kinds combine as independent signs, 1 − (1 − a)(1 − b)… High from 0.70,
 medium from 0.40. Satellite pictures are shown as evidence but not scored, as cloud can hide a ship. The **summary**
 ([Briefing](src/main/java/com/mdt/maritime/vessel/Briefing.java)) is written only from the findings and pictures: a
-meeting with an AIS gap or a long stop is named as the pattern of a transfer at sea, to be confirmed.
+meeting with an AIS gap or a long stop is named as the pattern of a transfer at sea, to be confirmed. Four or more
+findings of one kind, as when a faulty transmitter jumps every minute, are told as one, naming the strongest.
 
 AIS from shore reaches about 40 nautical miles, and messages collide in busy waters, so gaps far out or in crowded
 anchorages are often the receivers', not the ship's. Each finding says so.

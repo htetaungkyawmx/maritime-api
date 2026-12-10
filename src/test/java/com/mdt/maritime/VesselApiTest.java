@@ -24,11 +24,17 @@ class VesselApiTest extends ApiTest {
             csv.append(String.format(Locale.ROOT, "563000011,%s,2.0000,105.0000,0.3,90,DARK HORSE,80%n", at));
             csv.append(String.format(Locale.ROOT, "563000012,%s,2.0018,105.0000,0.3,90,NIGHT OWL,70%n", at));
         }
-        // 12 knots east, silent from 01:00 to 06:00, seen again only 1 km on
+        // 12 knots east, silent from 01:00 to 06:00, seen again only 1 km on; so far inside the area this file covers
+        // that it could not have sailed out of it and back in that time
         for (int m : new int[] {0, 30, 60, 360, 390}) {
             String at = T0.plusSeconds(m * 60L).toString().replace("Z", "");
-            double lon = 105.3 + (m >= 360 ? 0.009 + (m - 360) * 0.0033 : m * 0.0033);
-            csv.append(String.format(Locale.ROOT, "563000013,%s,1.8000,%.4f,12,90,QUIET ONE,70%n", at, lon));
+            double lon = 105.7 + (m >= 360 ? 0.009 + (m - 360) * 0.0033 : m * 0.0033);
+            csv.append(String.format(Locale.ROOT, "563000013,%s,1.3000,%.4f,12,90,QUIET ONE,70%n", at, lon));
+        }
+        // ordinary traffic far to the south-east, which with the two above sets the area the file covers
+        for (int m = 0; m <= 240; m += 30) {
+            String at = T0.plusSeconds(m * 60L).toString().replace("Z", "");
+            csv.append(String.format(Locale.ROOT, "563000014,%s,0.5000,%.4f,12,90,FAR SIDE,70%n", at, 106.5 + m * 0.0033));
         }
         return csv.toString();
     }
@@ -120,7 +126,7 @@ class VesselApiTest extends ApiTest {
             ships.add(v.get("mmsi").asString());
             risks.add(v.get("risk").asDouble());
         });
-        assertThat(ships).containsExactlyInAnyOrder("563000011", "563000012", "563000013");
+        assertThat(ships).containsExactlyInAnyOrder("563000011", "563000012", "563000013", "563000014");
         assertThat(risks).as("most worth a look first").isSortedAccordingTo(java.util.Comparator.reverseOrder());
         assertThat(get("/vessels/123456789").status()).isEqualTo(404);
 

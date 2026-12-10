@@ -4,8 +4,10 @@ import com.mdt.maritime.common.Times;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -14,6 +16,12 @@ import java.util.stream.Collectors;
  * pictures show, and the risk score. Every sentence comes from a finding or a picture; nothing is guessed.
  */
 final class Briefing {
+
+    /** From this many findings of one kind on, they are told as one: real AIS can repeat a fault every minute. */
+    static final int GROUP_FROM = 4;
+
+    private static final Map<String, String> PLURAL = Map.of("MEETING", "meetings at sea", "AIS_GAP", "AIS gaps",
+            "LOITERING", "long stops", "POSITION_JUMP", "position jumps", "IDENTITY_CHANGE", "changes of identity");
 
     private Briefing() {
     }
@@ -30,7 +38,7 @@ final class Briefing {
         if (found.isEmpty()) {
             out.add("Its track shows nothing worth a second look: no meeting at sea, AIS gap, long stop, position jump or change of identity.");
         } else {
-            out.add("Worth a second look: " + found.stream().map(e -> finding(mmsi, e)).collect(Collectors.joining("; ")) + ".");
+            out.add("Worth a second look: " + String.join("; ", findings(mmsi, found)) + ".");
             Set<String> kinds = found.stream().map(VesselService.EventResponse::kind).collect(Collectors.toSet());
             if (kinds.contains("MEETING") && (kinds.contains("LOITERING") || kinds.contains("AIS_GAP"))) {
                 out.add("A meeting at sea together with %s is the usual pattern of a transfer at sea (transshipment); other sources must confirm it."
@@ -51,8 +59,12 @@ final class Briefing {
                 pictures.add("%s it where its AIS put it".formatted(pictures(seen, "shows", "show")));
             }
             if (missing > 0) {
-                pictures.add("%s no ship where its AIS put it (cloud can hide a ship in optical pictures)"
-                        .formatted(pictures(missing, "shows", "show")));
+                Set<String> sensors = sightings.stream().filter(s -> !s.status().equals("SEEN")).map(VesselService.Sighting::sensor)
+                        .collect(Collectors.toSet());
+                String why = sensors.contains("SAR") && sensors.size() == 1 ? "small boats can be too faint on radar"
+                        : sensors.contains("SAR") ? "cloud can hide a ship in optical pictures, and small boats can be too faint on radar"
+                        : "cloud can hide a ship in optical pictures";
+                pictures.add("%s no ship where its AIS put it (%s)".formatted(pictures(missing, "shows", "show"), why));
             }
             out.add(capitalise(String.join("; ", pictures)) + ".");
         }
@@ -63,6 +75,27 @@ final class Briefing {
                     risk.level().toLowerCase(Locale.ROOT), words(top.kind()), top.score()));
         }
         return String.join(" ", out);
+    }
+
+    /** One clause per finding, in time order; many of one kind become one clause naming the strongest. */
+    private static List<String> findings(long mmsi, List<VesselService.EventResponse> found) {
+        Map<String, List<VesselService.EventResponse>> byKind = found.stream()
+                .collect(Collectors.groupingBy(VesselService.EventResponse::kind));
+        List<String> clauses = new ArrayList<>();
+        Set<String> told = new HashSet<>();
+        for (VesselService.EventResponse e : found) {
+            List<VesselService.EventResponse> same = byKind.get(e.kind());
+            if (same.size() < GROUP_FROM) {
+                clauses.add(finding(mmsi, e));
+            } else if (told.add(e.kind())) {
+                VesselService.EventResponse strongest = same.stream()
+                        .max(Comparator.comparingDouble(VesselService.EventResponse::confidence)).orElseThrow();
+                Instant last = same.stream().map(VesselService.EventResponse::endedAt).max(Comparator.naturalOrder()).orElseThrow();
+                clauses.add("%d %s from %s, the strongest: %s".formatted(same.size(),
+                        PLURAL.getOrDefault(e.kind(), words(e.kind()) + "s"), Times.span(e.startedAt(), last), finding(mmsi, strongest)));
+            }
+        }
+        return clauses;
     }
 
     private static String finding(long mmsi, VesselService.EventResponse e) {

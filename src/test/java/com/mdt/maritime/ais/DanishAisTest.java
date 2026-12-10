@@ -7,13 +7,16 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.mdt.maritime.common.BoundingBox;
 import com.mdt.maritime.config.MaritimeProperties;
 import com.mdt.maritime.image.SatelliteImage;
 import com.mdt.maritime.image.SatelliteImageRepository;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -32,11 +35,20 @@ class DanishAisTest {
     private final AisService ais = mock(AisService.class);
     private final List<String> opened = new ArrayList<>();
     private final List<AisReport> kept = new ArrayList<>();
+    private final List<String> names = new ArrayList<>();
+    private final List<Duration> every = new ArrayList<>();
+    private static final BoundingBox SKAGEN_ROADS = new BoundingBox(10.40, 57.55, 10.95, 57.85);
 
     private DanishAis danish(boolean enabled) throws Exception {
         when(images.findById(SKAGEN)).thenReturn(Optional.of(image(10.45, 57.62, 10.85, 57.82)));
         when(images.findById(SINGAPORE)).thenReturn(Optional.of(image(104.0, 1.18, 104.15, 1.30)));
         when(ais.load(any(), any(), any(AisCsv.Window.class), eq("operator"))).thenAnswer(i -> {
+            AisCsv.read(i.getArgument(1), i.getArgument(2), kept::add);
+            return null;
+        });
+        when(ais.load(any(), any(), any(AisCsv.Window.class), any(Duration.class), eq("operator"))).thenAnswer(i -> {
+            names.add(i.getArgument(0));
+            every.add(i.getArgument(3));
             AisCsv.read(i.getArgument(1), i.getArgument(2), kept::add);
             return null;
         });
@@ -85,6 +97,29 @@ class DanishAisTest {
         DanishAis danish = danish(true);
         assertThatThrownBy(() -> danish.loadFor(SINGAPORE, "operator")).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Danish waters only");
+        assertThat(opened).isEmpty();
+    }
+
+    @Test
+    void aWholeDayInOneAreaKeepsEveryHourButOnlyThatArea() throws Exception {
+        danish(true).loadDay(LocalDate.parse("2026-12-06"), SKAGEN_ROADS, "operator");
+
+        assertThat(opened).containsExactly("aisdk-2026-12-06.zip");
+        assertThat(kept).extracting(AisReport::name).containsExactly("NEAR", "EARLIER");
+        assertThat(every).containsExactly(Duration.ofMinutes(1));
+        assertThat(names.getFirst()).startsWith("Danish Maritime Authority aisdk-2026-12-06.zip, 57.55–57.85°N 10.40–10.95°E");
+    }
+
+    @Test
+    void aDayIsRefusedOutsideDanishWatersTooLargeOrNotYetPublishedWithoutDownloading() throws Exception {
+        DanishAis danish = danish(true);
+        LocalDate day = LocalDate.parse("2026-12-06");
+        assertThatThrownBy(() -> danish.loadDay(day, new BoundingBox(103.6, 1.1, 104.0, 1.4), "operator"))
+                .hasMessageContaining("Danish waters only");
+        assertThatThrownBy(() -> danish.loadDay(day, new BoundingBox(10.0, 57.0, 12.0, 58.0), "operator"))
+                .hasMessageContaining("at most 100 km across");
+        assertThatThrownBy(() -> danish.loadDay(LocalDate.now(java.time.ZoneOffset.UTC), SKAGEN_ROADS, "operator"))
+                .hasMessageContaining("before today");
         assertThat(opened).isEmpty();
     }
 

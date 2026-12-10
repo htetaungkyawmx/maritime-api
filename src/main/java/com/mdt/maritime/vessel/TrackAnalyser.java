@@ -47,7 +47,38 @@ final class TrackAnalyser {
     static final Set<String> FISHING = Set.of("fishing boat");
     private static final double KN = 1852.0 / 3600;
 
+    /** A gap counts only this far inside the area AIS was received for: a ship at the edge may simply have left it. */
+    static final double EDGE_KM = 2;
+
     enum Kind { AIS_GAP, LOITERING, MEETING, POSITION_JUMP, IDENTITY_CHANGE }
+
+    /**
+     * Where and when AIS was received. Silence means something only well inside it: AIS loaded for one area cannot
+     * tell a ship that stopped transmitting from one that sailed out of the area and kept transmitting.
+     */
+    interface Listened {
+        /** How far inside the area received at that time the position is, in km; 0 outside it. */
+        double kmInside(Instant at, double lat, double lon);
+
+        /** For AIS heard everywhere, as in tests. */
+        Listened EVERYWHERE = (at, lat, lon) -> Double.POSITIVE_INFINITY;
+
+        static Listened of(List<Area> areas) {
+            return (at, lat, lon) -> areas.stream().mapToDouble(a -> a.kmInside(at, lat, lon)).max().orElse(0);
+        }
+    }
+
+    /** One AIS file's reach: the time and area it was received for. */
+    record Area(Instant from, Instant to, double minLat, double minLon, double maxLat, double maxLon) {
+
+        double kmInside(Instant at, double lat, double lon) {
+            if (at.isBefore(from) || at.isAfter(to) || lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) {
+                return 0;
+            }
+            double kmPerDegLon = 111.195 * Math.cos(Math.toRadians(lat));
+            return Math.min(Math.min(lat - minLat, maxLat - lat) * 111.195, Math.min(lon - minLon, maxLon - lon) * kmPerDegLon);
+        }
+    }
 
     record Event(Kind kind, long mmsi, Long otherMmsi, String name, Instant start, Instant end, double lat, double lon,
                  double confidence, Explanation explanation) {
@@ -58,13 +89,18 @@ final class TrackAnalyser {
 
     /** @param tracks each ship's reports, in time order */
     static List<Event> analyse(Map<Long, List<AisReport>> tracks, LandMask land) {
+        return analyse(tracks, land, Listened.EVERYWHERE);
+    }
+
+    /** @param listened where and when AIS was received, so that a ship leaving the area is not taken for silence */
+    static List<Event> analyse(Map<Long, List<AisReport>> tracks, LandMask land, Listened listened) {
         List<Event> events = new ArrayList<>();
         for (List<AisReport> track : tracks.values()) {
             if (track.isEmpty()) {
                 continue;
             }
             events.addAll(jumps(track));
-            events.addAll(gaps(track, land));
+            events.addAll(gaps(track, land, listened));
             events.addAll(loitering(track, land));
             identity(track).ifPresent(events::add);
         }
@@ -95,6 +131,10 @@ final class TrackAnalyser {
     }
 
     static List<Event> gaps(List<AisReport> track, LandMask land) {
+        return gaps(track, land, Listened.EVERYWHERE);
+    }
+
+    static List<Event> gaps(List<AisReport> track, LandMask land, Listened listened) {
         List<Event> events = new ArrayList<>();
         String kind = kind(track);
         for (int i = 1; i < track.size(); i++) {
@@ -107,10 +147,24 @@ final class TrackAnalyser {
             double hours = silent.toMillis() / 3.6e6;
             double km = km(a.lat(), a.lon(), b.lat(), b.lon());
             double madeGood = km * 1000 / KN / 3600 / hours;
+            // Could it have sailed out of the area received and back, at the pace it was making, and kept transmitting?
+            double insideA = listened.kmInside(a.at(), a.lat(), a.lon());
+            double insideB = listened.kmInside(b.at(), b.lat(), b.lon());
+            double pace = Math.max(madeGood, Math.max(knots(a), knots(b)));
+            double outAndBackKn = (insideA + insideB) * 1000 / KN / 3600 / hours;
+            if (insideA < EDGE_KM || insideB < EDGE_KM || outAndBackKn <= pace) {
+                continue;
+            }
             List<Factor> factors = new ArrayList<>();
             factors.add(new Factor("silent", "No AIS report for %s, from %s".formatted(duration(silent), Times.span(a.at(), b.at()))));
             factors.add(new Factor("last seen", place(a)));
             factors.add(new Factor("seen again", place(b)));
+            if (Double.isFinite(outAndBackKn)) {
+                factors.add(new Factor("area", String.format(Locale.ROOT,
+                        "Went silent %s and came back %s inside the area AIS was received for: leaving it and coming back "
+                                + "would take %.1f knots on average, and it was making %.1f", distance(insideA), distance(insideB),
+                        outAndBackKn, pace)));
+            }
             double confidence = Math.clamp(0.45 + 0.03 * hours, 0.5, 0.75);
             if (a.sogKn() != null && a.sogKn() >= 5) {
                 double expectedKm = a.sogKn() * KN * 3600 * hours / 1000;
@@ -342,6 +396,10 @@ final class TrackAnalyser {
     }
 
     /** The reported speed, or the speed between this report and the next. */
+    private static double knots(AisReport r) {
+        return r.sogKn() == null ? 0 : r.sogKn();
+    }
+
     private static double speed(List<AisReport> track, int i) {
         AisReport a = track.get(i);
         if (a.sogKn() != null) {

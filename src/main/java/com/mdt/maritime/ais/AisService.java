@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -52,6 +53,16 @@ class AisService {
     /** Keeps only the reports inside {@code window}, e.g. around one picture from a whole day of AIS. */
     @Transactional
     public AisImportResponse load(String filename, InputStream in, AisCsv.Window window, String user) throws IOException {
+        return load(filename, in, window, null, user);
+    }
+
+    /**
+     * As {@link #load(String, InputStream, AisCsv.Window, String)}, keeping at most one report per ship every
+     * {@code every}: receivers can hear a ship every few seconds, far more than its track needs.
+     */
+    @Transactional
+    public AisImportResponse load(String filename, InputStream in, AisCsv.Window window, Duration every, String user)
+            throws IOException {
         AisImport record = imports.saveAndFlush(new AisImport(filename == null || filename.isBlank() ? "ais.csv" : filename, user));
         var stats = new Object() {
             int stored;
@@ -61,6 +72,7 @@ class AisService {
             double minLon = 180;
             double maxLat = -90;
             double maxLon = -180;
+            final Thinner thinner = every == null ? null : new Thinner(every);
             final Set<Long> ships = new HashSet<>();
             final List<Object[]> batch = new ArrayList<>();
 
@@ -74,6 +86,9 @@ class AisService {
         AisCsv.Totals totals;
         try {
             totals = AisCsv.read(in, window, r -> {
+                if (stats.thinner != null && !stats.thinner.keep(r.mmsi(), r.at())) {
+                    return;
+                }
                 stats.ships.add(r.mmsi());
                 stats.first = stats.first == null || r.at().isBefore(stats.first) ? r.at() : stats.first;
                 stats.last = stats.last == null || r.at().isAfter(stats.last) ? r.at() : stats.last;
@@ -94,7 +109,7 @@ class AisService {
         int used = totals.rows() - totals.skipped() - totals.outside();
         if (used == 0) {
             throw Errors.badRequest(window != null && totals.outside() > 0
-                    ? "None of the %,d ship positions in the file is in the picture's area within an hour of it".formatted(totals.rows())
+                    ? "None of the %,d ship positions in the file is in the area and time asked for".formatted(totals.rows())
                     : "None of the %,d rows has a usable MMSI of a ship, time and position".formatted(totals.rows()));
         }
         if (window != null) {
@@ -107,7 +122,8 @@ class AisService {
         }
         imports.save(record);
         events.publishEvent(new AisImported(record.getId()));
-        return AisImportResponse.from(record, used - stats.stored);
+        int thinned = stats.thinner == null ? 0 : stats.thinner.dropped();
+        return AisImportResponse.from(record, used - thinned - stats.stored);
     }
 
     @Transactional(readOnly = true)

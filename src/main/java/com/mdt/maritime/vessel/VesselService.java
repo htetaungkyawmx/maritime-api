@@ -95,7 +95,7 @@ public class VesselService {
         Instant[] range = range(from, to);
         Map<Long, List<AisReport>> tracks = tracks(range[0], range[1], area, null);
         int reports = tracks.values().stream().mapToInt(List::size).sum();
-        List<Event> found = TrackAnalyser.analyse(tracks, land).stream().map(evidence::add).toList();
+        List<Event> found = TrackAnalyser.analyse(tracks, land, listened(range[0], range[1])).stream().map(evidence::add).toList();
         Map<String, Integer> byKind = new TreeMap<>();
         int added = 0;
         for (Event e : found) {
@@ -108,6 +108,17 @@ public class VesselService {
             publisher.publishEvent(new SuspiciousBehaviour(events.findById(stored.id()).orElseThrow()));
         }
         return new Analysis(tracks.size(), reports, byKind, added, range[0], range[1]);
+    }
+
+    /** Where and when the AIS files loaded were received, for the time asked about. */
+    private TrackAnalyser.Listened listened(Instant from, Instant to) {
+        List<TrackAnalyser.Area> areas = jdbc.query("""
+                select first_at, last_at, min_lat, min_lon, max_lat, max_lon from ais_import
+                where first_at is not null and first_at <= ? and last_at >= ?""",
+                (rs, n) -> new TrackAnalyser.Area(rs.getTimestamp(1).toInstant(), rs.getTimestamp(2).toInstant(), rs.getDouble(3),
+                        rs.getDouble(4), rs.getDouble(5), rs.getDouble(6)),
+                Timestamp.from(to), Timestamp.from(from));
+        return TrackAnalyser.Listened.of(areas);
     }
 
     /** After AIS is loaded: the whole time it covers, a little either side so that gaps across files show. */
