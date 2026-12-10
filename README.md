@@ -23,6 +23,7 @@ tracks backed by the pictures, predicts where objects drift, and raises alerts.
 | AIS ship positions | Your own CSV or ZIP | NOAA MarineCadastre and Danish files work as they are. For other places, from your AIS provider. |
 | Wind, waves, currents | [Open-Meteo](https://open-meteo.com/) | CC BY 4.0. The free service is for non-commercial use only. |
 | Coastline | The earth-lands-500m map of the geo-maps project, packed by [tools/build_coastline.py](tools/build_coastline.py) | About 500 m accurate: harbours and piers are often missing. |
+| Ports, for naming port calls | Harbours and towns from [GeoNames](https://www.geonames.org/) (Denmark, Singapore, Malaysia) and every [UN/LOCODE](https://unece.org/trade/uncefact/unlocode) port with a position, packed by [tools/build_ports.py](tools/build_ports.py) | GeoNames: CC BY 4.0. UN/LOCODE: free to use; positions to the nearest minute (about 1.8 km), and many ports have none. Harbour positions with no sea within 3 km are dropped. |
 
 ## Run
 
@@ -349,8 +350,12 @@ dashboard show, as they do not depend on what a ship chooses to broadcast:
 
 Findings of 70% or more raise a `SUSPICIOUS` alert. The same finding is stored once, however often AIS is loaded.
 
-**A ship's past** (`GET /vessels/{mmsi}`, and the Ships tab): its track, its findings, and each picture taken while
-it was in it. `SEEN` means a ship was found within 500 m of where its AIS put it at that moment; `NOT_SEEN` means none
+**A ship's past** (`GET /vessels/{mmsi}`, and the Ships tab): its track, its findings, its port calls, and each
+picture taken while it was in it. A **port call** ([PortCalls](src/main/java/com/mdt/maritime/vessel/PortCalls.java))
+is a stop under 1 knot for 30 minutes or more, within 1 km, with land within 1.5 km, named by the nearest GeoNames
+harbour within 3 km, else UN/LOCODE port or town within 5 km; stops at one port less than an hour apart are one call.
+It is what a ship did, not a finding, and raises nothing. On the Skagen day, 98 of 248 ships made 126 port calls,
+nearly all at Skagen harbour (fishing boats, pilot boats, and the bunker tankers between jobs). `SEEN` means a ship was found within 500 m of where its AIS put it at that moment; `NOT_SEEN` means none
 was, which on radar suggests a false AIS position for a large ship. The timeline puts all of it in order.
 
 **Risk score** ([RiskScore](src/main/java/com/mdt/maritime/vessel/RiskScore.java)): each kind of finding has a weight

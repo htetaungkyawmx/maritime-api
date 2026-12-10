@@ -28,17 +28,20 @@ final class Briefing {
 
     static String of(long mmsi, String name, String kind, int reports, Instant first, Instant last,
                      List<VesselService.EventResponse> events, List<VesselService.Sighting> sightings, RiskScore.Risk risk) {
-        return of(mmsi, name, kind, reports, first, last, events, Map.of(), sightings, risk);
+        return of(mmsi, name, kind, reports, first, last, events, Map.of(), List.of(), sightings, risk);
     }
 
     /** {@code others}: how to call the other ship of a meeting, by MMSI; one missing is called by its MMSI. */
     static String of(long mmsi, String name, String kind, int reports, Instant first, Instant last,
-                     List<VesselService.EventResponse> events, Map<Long, String> others, List<VesselService.Sighting> sightings,
-                     RiskScore.Risk risk) {
+                     List<VesselService.EventResponse> events, Map<Long, String> others, List<PortCalls.Call> calls,
+                     List<VesselService.Sighting> sightings, RiskScore.Risk risk) {
         List<String> out = new ArrayList<>();
         String who = name == null ? "An unnamed ship (MMSI %d%s)".formatted(mmsi, kind == null ? "" : ", " + kind)
                 : "%s (MMSI %d%s)".formatted(name, mmsi, kind == null ? "" : ", " + kind);
         out.add("%s sent %,d AIS reports from %s.".formatted(who, reports, Times.span(first, last)));
+        if (!calls.isEmpty()) {
+            out.add(portCalls(calls));
+        }
 
         List<VesselService.EventResponse> found = events.stream().sorted(Comparator.comparing(VesselService.EventResponse::startedAt))
                 .toList();
@@ -103,6 +106,19 @@ final class Briefing {
             }
         }
         return clauses;
+    }
+
+    /** "It was in port at Skagen (8 h 20 min)." or, for many, "It made 12 port calls: Skagen 7, Strandby 5." */
+    static String portCalls(List<PortCalls.Call> calls) {
+        if (calls.size() <= 3) {
+            return "It was in port at " + calls.stream().map(c -> "%s (%s%s)".formatted(c.port(), c.fromStart() || c.toEnd() ? "at least " : "",
+                    TrackAnalyser.duration(c.stay()))).collect(Collectors.joining(calls.size() == 2 ? " and " : ", ")) + ".";
+        }
+        Map<String, Long> byPort = calls.stream().collect(Collectors.groupingBy(PortCalls.Call::port, java.util.LinkedHashMap::new,
+                Collectors.counting()));
+        return "It made %d port calls: %s.".formatted(calls.size(), byPort.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()).map(e -> e.getKey() + " " + e.getValue())
+                .collect(Collectors.joining(", ")));
     }
 
     /** The other ship of a meeting, seen from {@code mmsi}'s side. */

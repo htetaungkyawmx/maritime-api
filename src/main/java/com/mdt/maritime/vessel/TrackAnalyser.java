@@ -395,12 +395,12 @@ final class TrackAnalyser {
         return new double[] {a.lat() + f * (b.lat() - a.lat()), a.lon() + f * (b.lon() - a.lon()), speed(track, i)};
     }
 
-    /** The reported speed, or the speed between this report and the next. */
     private static double knots(AisReport r) {
         return r.sogKn() == null ? 0 : r.sogKn();
     }
 
-    private static double speed(List<AisReport> track, int i) {
+    /** The reported speed, or the speed between this report and the next. */
+    static double speed(List<AisReport> track, int i) {
         AisReport a = track.get(i);
         if (a.sogKn() != null) {
             return a.sogKn();

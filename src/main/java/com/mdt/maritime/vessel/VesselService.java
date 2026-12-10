@@ -46,6 +46,7 @@ public class VesselService {
     private final VesselEventRepository events;
     private final SatelliteEvidence evidence;
     private final LandMask land;
+    private final Ports ports;
     private final ApplicationEventPublisher publisher;
 
     public record Analysis(int ships, int reports, Map<String, Integer> found, int added, Instant from, Instant to) {
@@ -85,8 +86,8 @@ public class VesselService {
      * @param alerted the findings an alert has been raised for
      */
     public record History(long mmsi, String name, String kind, int reports, Instant first, Instant last, List<Point> track,
-                          List<EventResponse> events, List<Sighting> sightings, List<Entry> timeline, RiskScore.Risk risk,
-                          String summary, List<UUID> alerted) {
+                          List<EventResponse> events, List<PortCalls.Call> portCalls, List<Sighting> sightings,
+                          List<Entry> timeline, RiskScore.Risk risk, String summary, List<UUID> alerted) {
     }
 
     /** Finds behaviour in all AIS reports in the time and area; stores what is new and raises alerts. */
@@ -201,6 +202,10 @@ public class VesselService {
         timeline.add(new Entry(first.at(), "AIS", String.format(Locale.ROOT, "First AIS report in this period, at %.4f, %.4f%s",
                 first.lat(), first.lon(), speed(first))));
         Map<Long, String> others = others(mmsi, found, range[0], range[1]);
+        List<PortCalls.Call> calls = PortCalls.find(track, land, ports);
+        for (PortCalls.Call c : calls) {
+            timeline.add(new Entry(c.arrived(), "PORT_CALL", c.describe()));
+        }
         for (EventResponse e : found) {
             timeline.add(new Entry(e.startedAt(), e.kind(), "%s (%.0f%%)%s".formatted(e.explanation().summary(), 100 * e.confidence(),
                     e.otherMmsi() == null ? "" : ", with " + others.get(Briefing.other(mmsi, e)))));
@@ -212,12 +217,12 @@ public class VesselService {
                 last.lat(), last.lon(), speed(last))));
         timeline.sort(Comparator.comparing(Entry::at));
         RiskScore.Risk risk = RiskScore.of(found);
-        String summary = Briefing.of(mmsi, name, kind, track.size(), first.at(), last.at(), found, others, sightings, risk);
+        String summary = Briefing.of(mmsi, name, kind, track.size(), first.at(), last.at(), found, others, calls, sightings, risk);
         List<UUID> alerted = found.isEmpty() ? List.of() : jdbc.queryForList(
                 "select event_id from alert where event_id in (" + "?,".repeat(found.size() - 1) + "?)", UUID.class,
                 found.stream().map(EventResponse::id).toArray());
-        return new History(mmsi, name, kind, track.size(), first.at(), last.at(), thin(track), found, sightings, timeline, risk,
-                summary, alerted);
+        return new History(mmsi, name, kind, track.size(), first.at(), last.at(), thin(track), found, calls, sightings, timeline,
+                risk, summary, alerted);
     }
 
     private List<Sighting> sightings(List<AisReport> track) {
