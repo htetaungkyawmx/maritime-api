@@ -1,5 +1,6 @@
 package com.mdt.maritime;
 
+import com.mdt.maritime.security.LoginAttempts;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.CookieManager;
@@ -38,6 +39,9 @@ abstract class ApiTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    LoginAttempts attempts;
+
     private final JsonMapper json = JsonMapper.builder().build();
     private CookieManager cookies;
     private RestClient http;
@@ -48,6 +52,7 @@ abstract class ApiTest {
         jdbc.execute("truncate ais_import cascade");
         jdbc.execute("truncate vessel_event cascade");
         jdbc.execute("truncate app_user");
+        attempts.clear();
         jdbc.update("insert into app_user (username, password_hash) values ('operator', ?)", "{noop}" + PASSWORD);
         newBrowser(true);
         assertThat(login(PASSWORD).status()).isEqualTo(204);
@@ -72,9 +77,13 @@ abstract class ApiTest {
     }
 
     Res login(String password) {
+        return login("operator", password);
+    }
+
+    Res login(String username, String password) {
         get("/auth/me"); // hands out the CSRF cookie
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("username", "operator");
+        form.add("username", username);
         form.add("password", password);
         return send(http.post().uri("/auth/login").contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form));
     }
@@ -101,6 +110,10 @@ abstract class ApiTest {
 
     Res post(String path, Map<String, ?> body) {
         return send(http.post().uri(path).contentType(MediaType.APPLICATION_JSON).body(body));
+    }
+
+    Res delete(String path) {
+        return send(http.delete().uri(path));
     }
 
     Res patch(String path, Map<String, ?> body) {

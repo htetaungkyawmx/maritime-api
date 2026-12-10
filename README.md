@@ -58,6 +58,10 @@ The dashboard is at <http://localhost:8081> and the API at <http://localhost:808
 docker compose exec api cat /data/first-login.txt
 ```
 
+**To let others use it over HTTPS**, point a domain at the server, open ports 80 and 443, put `DOMAIN=<the domain>`
+in `.env` and add `--profile https`. [Caddy](https://caddyserver.com/) gets and renews a Let's Encrypt certificate
+and passes everything to the dashboard ([Caddyfile](Caddyfile)). Sign in as `root` first and change its password.
+
 To search pictures by description too, put the RemoteCLIP model in `ai-service/models` (see
 [ai-service/README.md](ai-service/README.md)) and add `--profile search`. In Docker it runs on the CPU: about 22 s
 to search a 17 × 13 km picture, against about 5 s on a Mac's GPU outside Docker. The image is 1.4 GB.
@@ -65,13 +69,24 @@ to search a 17 × 13 km picture, against about 5 s on a Mac's GPU outside Docker
 
 ## Sign in
 
-A new database gets one account, `root`, with a random password written to `data/first-login.txt`.
+A new database gets one admin, `root`, with a random password written to `data/first-login.txt`. Admins add
+operators and other admins in the dashboard's Users tab. A new user, and a password an admin resets, gets a random
+password shown once; everyone can then choose their own (12 characters or more) under Account.
 
 | Endpoint | What it does |
 |---|---|
 | `POST /auth/login` | Signs in with `username` and `password` (form) |
-| `GET /auth/me` | Who is signed in |
+| `GET /auth/me` | Who is signed in, and their role (`ADMIN` or `OPERATOR`) |
+| `POST /auth/password` | Changes your own password: `{"currentPassword", "newPassword"}` |
 | `POST /auth/logout` | Signs out |
+| `GET /users` | Admins: all users |
+| `POST /users` | Admins: adds `{"username", "role"}`; the answer holds its password, shown once |
+| `POST /users/{username}/password` | Admins: a new random password, shown once; signs the user out |
+| `DELETE /users/{username}` | Admins: removes the user and signs them out at once |
+
+After 5 wrong passwords for one username within 15 minutes, or 50 from one address, signing in is refused with
+`429` for up to 15 minutes, even with the right password. Unknown usernames count the same, so the refusal does not
+tell which names exist. A wrong current password when changing it counts too.
 
 Every `POST` and `PATCH` must send the value of the `XSRF-TOKEN` cookie back in an `X-XSRF-TOKEN` header.
 
@@ -395,8 +410,9 @@ It is for planning; the SAR mission coordinator decides.
 
 ## Before putting it on a shared server
 
-- **No HTTPS yet.** That is why only this computer can reach it (`SERVER_ADDRESS`).
-- Wrong passwords are not limited yet, and there is no screen to add users.
+- **HTTPS only with Docker's `https` profile.** Run on its own, the API listens on this computer only
+  (`SERVER_ADDRESS`); put HTTPS in front before changing that.
+- Sign-in limits and sessions are kept in memory: a restart signs everyone out and forgets wrong passwords.
 - Drift stops at the shore (`ashoreHour`), but the coastline can be about 500 m off.
 - Pictures must be GeoTIFF, PNG or JPG. NetCDF (`.nc`) is not read yet.
 - **Open-Meteo's free service is for non-commercial use only.** For commercial use, buy a key, set

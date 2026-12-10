@@ -4,8 +4,6 @@ import com.mdt.maritime.config.MaritimeProperties;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.SecureRandom;
-import java.util.Base64;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -34,9 +32,7 @@ class FirstUser implements ApplicationRunner {
         if (jdbc.sql("select count(*) from app_user").query(Long.class).single() > 0) {
             return;
         }
-        byte[] random = new byte[12];
-        new SecureRandom().nextBytes(random);
-        String password = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        String password = UserAccounts.randomPassword();
 
         Path file = props.firstLoginFile().toAbsolutePath().normalize();
         Files.createDirectories(file.getParent());
@@ -44,7 +40,7 @@ class FirstUser implements ApplicationRunner {
         file.toFile().setReadable(false, false);
         file.toFile().setReadable(true, true);
 
-        jdbc.sql("insert into app_user (username, password_hash) values (?, ?)")
+        jdbc.sql("insert into app_user (username, password_hash, role) values (?, ?, 'ADMIN')")
                 .params(USERNAME, encoder.encode(password)).update();
         log.warn("Created the first user. Its password is in {}", file);
     }

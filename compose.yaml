@@ -2,7 +2,8 @@
 # Clone maritime-web next to this folder, put DB_PASSWORD in .env (never commit it), then:
 #   docker compose up --build                     # http://localhost:8081 (WEB_PORT and API_PORT change the ports)
 #   docker compose --profile search up --build    # with search by description; needs ai-service/models first
-# Everything is published on 127.0.0.1 only: put HTTPS and a firewall in front before opening it to others.
+#   docker compose --profile https up --build     # opens https://DOMAIN to others (set DOMAIN in .env)
+# Without the https profile everything is published on 127.0.0.1 only.
 name: maritime
 
 services:
@@ -29,7 +30,7 @@ services:
       DB_USER: maritime
       DB_PASSWORD: ${DB_PASSWORD}
       CLIP_URL: http://clip:8090
-      ALLOWED_ORIGINS: http://localhost:${WEB_PORT:-8081},http://127.0.0.1:${WEB_PORT:-8081}
+      ALLOWED_ORIGINS: http://localhost:${WEB_PORT:-8081},http://127.0.0.1:${WEB_PORT:-8081},https://${DOMAIN:-localhost}
     volumes:
       # pictures and the first sign-in password (data/first-login.txt inside the volume)
       - data:/data
@@ -49,6 +50,21 @@ services:
     ports:
       - "127.0.0.1:${WEB_PORT:-8081}:80"
 
+  https:
+    image: caddy:2
+    profiles: [https]
+    depends_on:
+      - web
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    ports:
+      - "80:80"
+      - "443:443"
+
 volumes:
   db:
   data:
+  caddy:

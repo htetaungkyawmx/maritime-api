@@ -21,6 +21,8 @@ server:
   # Only this computer can reach the API. Put HTTPS in front before opening it up.
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${PORT:8080}
+  # behind nginx or another proxy on a private address, use the client's address it passes on (X-Forwarded-For)
+  forward-headers-strategy: native
   servlet:
     session:
       timeout: 8h

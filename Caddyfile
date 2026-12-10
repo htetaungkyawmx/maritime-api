@@ -1,0 +1,14 @@
+# HTTPS in front of the dashboard, for "docker compose --profile https up". Caddy gets and renews a certificate from
+# Let's Encrypt for DOMAIN, which must point at this server with ports 80 and 443 open. DOMAIN=localhost uses a
+# certificate Caddy makes itself, for trying it out.
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+	reverse_proxy web:80
+}
