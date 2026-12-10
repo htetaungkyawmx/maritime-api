@@ -200,10 +200,10 @@ public class VesselService {
         AisReport last = track.getLast();
         timeline.add(new Entry(first.at(), "AIS", String.format(Locale.ROOT, "First AIS report in this period, at %.4f, %.4f%s",
                 first.lat(), first.lon(), speed(first))));
+        Map<Long, String> others = others(mmsi, found, range[0], range[1]);
         for (EventResponse e : found) {
             timeline.add(new Entry(e.startedAt(), e.kind(), "%s (%.0f%%)%s".formatted(e.explanation().summary(), 100 * e.confidence(),
-                    e.otherMmsi() == null ? "" : e.otherMmsi() == mmsi ? ", with MMSI %d".formatted(e.mmsi())
-                            : ", with MMSI %d".formatted(e.otherMmsi()))));
+                    e.otherMmsi() == null ? "" : ", with " + others.get(Briefing.other(mmsi, e)))));
         }
         for (Sighting s : sightings) {
             timeline.add(new Entry(s.capturedAt(), s.status(), s.note()));
@@ -212,7 +212,7 @@ public class VesselService {
                 last.lat(), last.lon(), speed(last))));
         timeline.sort(Comparator.comparing(Entry::at));
         RiskScore.Risk risk = RiskScore.of(found);
-        String summary = Briefing.of(mmsi, name, kind, track.size(), first.at(), last.at(), found, sightings, risk);
+        String summary = Briefing.of(mmsi, name, kind, track.size(), first.at(), last.at(), found, others, sightings, risk);
         List<UUID> alerted = found.isEmpty() ? List.of() : jdbc.queryForList(
                 "select event_id from alert where event_id in (" + "?,".repeat(found.size() - 1) + "?)", UUID.class,
                 found.stream().map(EventResponse::id).toArray());
@@ -280,6 +280,21 @@ public class VesselService {
         AisReport near = before != null && Duration.between(before.at(), t).compareTo(INTERPOLATE) <= 0 ? before
                 : after != null && Duration.between(t, after.at()).compareTo(INTERPOLATE) <= 0 ? after : null;
         return near == null ? null : new double[] {near.lat(), near.lon()};
+    }
+
+    /** The other ship of each meeting, by its AIS name where it gave one: "AMAK SWAN (MMSI 219355000)". */
+    private Map<Long, String> others(long mmsi, List<EventResponse> found, Instant from, Instant to) {
+        Map<Long, String> out = new LinkedHashMap<>();
+        for (EventResponse e : found) {
+            if (e.otherMmsi() != null) {
+                out.computeIfAbsent(Briefing.other(mmsi, e), other -> {
+                    String name = jdbc.queryForObject("select max(name) from ais_position where mmsi = ? and seen_at between ? and ?",
+                            String.class, other, Timestamp.from(from), Timestamp.from(to));
+                    return name == null || name.isBlank() ? "MMSI %d".formatted(other) : "%s (MMSI %d)".formatted(name, other);
+                });
+            }
+        }
+        return out;
     }
 
     private Map<Long, List<AisReport>> tracks(Instant from, Instant to, BoundingBox area, Long mmsi) {

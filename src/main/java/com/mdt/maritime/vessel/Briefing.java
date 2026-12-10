@@ -28,6 +28,13 @@ final class Briefing {
 
     static String of(long mmsi, String name, String kind, int reports, Instant first, Instant last,
                      List<VesselService.EventResponse> events, List<VesselService.Sighting> sightings, RiskScore.Risk risk) {
+        return of(mmsi, name, kind, reports, first, last, events, Map.of(), sightings, risk);
+    }
+
+    /** {@code others}: how to call the other ship of a meeting, by MMSI; one missing is called by its MMSI. */
+    static String of(long mmsi, String name, String kind, int reports, Instant first, Instant last,
+                     List<VesselService.EventResponse> events, Map<Long, String> others, List<VesselService.Sighting> sightings,
+                     RiskScore.Risk risk) {
         List<String> out = new ArrayList<>();
         String who = name == null ? "An unnamed ship (MMSI %d%s)".formatted(mmsi, kind == null ? "" : ", " + kind)
                 : "%s (MMSI %d%s)".formatted(name, mmsi, kind == null ? "" : ", " + kind);
@@ -38,7 +45,7 @@ final class Briefing {
         if (found.isEmpty()) {
             out.add("Its track shows nothing worth a second look: no meeting at sea, AIS gap, long stop, position jump or change of identity.");
         } else {
-            out.add("Worth a second look: " + String.join("; ", findings(mmsi, found)) + ".");
+            out.add("Worth a second look: " + String.join("; ", findings(mmsi, found, others)) + ".");
             Set<String> kinds = found.stream().map(VesselService.EventResponse::kind).collect(Collectors.toSet());
             if (kinds.contains("MEETING") && (kinds.contains("LOITERING") || kinds.contains("AIS_GAP"))) {
                 out.add("A meeting at sea together with %s is the usual pattern of a transfer at sea (transshipment); other sources must confirm it."
@@ -78,7 +85,7 @@ final class Briefing {
     }
 
     /** One clause per finding, in time order; many of one kind become one clause naming the strongest. */
-    private static List<String> findings(long mmsi, List<VesselService.EventResponse> found) {
+    private static List<String> findings(long mmsi, List<VesselService.EventResponse> found, Map<Long, String> others) {
         Map<String, List<VesselService.EventResponse>> byKind = found.stream()
                 .collect(Collectors.groupingBy(VesselService.EventResponse::kind));
         List<String> clauses = new ArrayList<>();
@@ -86,22 +93,28 @@ final class Briefing {
         for (VesselService.EventResponse e : found) {
             List<VesselService.EventResponse> same = byKind.get(e.kind());
             if (same.size() < GROUP_FROM) {
-                clauses.add(finding(mmsi, e));
+                clauses.add(finding(mmsi, e, others));
             } else if (told.add(e.kind())) {
                 VesselService.EventResponse strongest = same.stream()
                         .max(Comparator.comparingDouble(VesselService.EventResponse::confidence)).orElseThrow();
                 Instant last = same.stream().map(VesselService.EventResponse::endedAt).max(Comparator.naturalOrder()).orElseThrow();
                 clauses.add("%d %s from %s, the strongest: %s".formatted(same.size(),
-                        PLURAL.getOrDefault(e.kind(), words(e.kind()) + "s"), Times.span(e.startedAt(), last), finding(mmsi, strongest)));
+                        PLURAL.getOrDefault(e.kind(), words(e.kind()) + "s"), Times.span(e.startedAt(), last), finding(mmsi, strongest, others)));
             }
         }
         return clauses;
     }
 
-    private static String finding(long mmsi, VesselService.EventResponse e) {
+    /** The other ship of a meeting, seen from {@code mmsi}'s side. */
+    static long other(long mmsi, VesselService.EventResponse e) {
+        return e.otherMmsi() == mmsi ? e.mmsi() : e.otherMmsi();
+    }
+
+    private static String finding(long mmsi, VesselService.EventResponse e, Map<Long, String> others) {
         String what = e.explanation().summary();
         what = what.startsWith("AIS") ? what : Character.toLowerCase(what.charAt(0)) + what.substring(1);
-        String other = e.otherMmsi() == null ? "" : ", with MMSI %d".formatted(e.otherMmsi() == mmsi ? e.mmsi() : e.otherMmsi());
+        String other = e.otherMmsi() == null ? ""
+                : ", with " + others.getOrDefault(other(mmsi, e), "MMSI %d".formatted(other(mmsi, e)));
         return String.format(Locale.ROOT, "%s%s on %s (%.0f%% sure)", what, other, Times.utc(e.startedAt()), 100 * e.confidence());
     }
 

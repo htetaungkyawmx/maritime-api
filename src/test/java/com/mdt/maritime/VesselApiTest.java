@@ -139,7 +139,7 @@ class VesselApiTest extends ApiTest {
         JsonNode dark = get("/vessels/563000011").body();
         assertThat(dark.get("risk").get("parts").get(0).get("kind").asString()).isEqualTo("MEETING");
         assertThat(dark.get("risk").get("score").asDouble()).isGreaterThanOrEqualTo(0.63);
-        assertThat(dark.get("summary").asString()).contains("met another ship at sea for 4 h", "with MMSI 563000012",
+        assertThat(dark.get("summary").asString()).contains("met another ship at sea for 4 h", "with NIGHT OWL (MMSI 563000012)",
                 "transfer at sea (transshipment)", "mostly from the meeting at sea");
 
         List<String> ships = new ArrayList<>();
