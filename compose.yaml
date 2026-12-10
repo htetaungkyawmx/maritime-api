@@ -60,9 +60,11 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
+    # open to everyone, as a public server needs; HTTPS_ADDRESS=127.0.0.1 keeps a trial on this computer
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTPS_ADDRESS:-0.0.0.0}:80:80"
+      - "${HTTPS_ADDRESS:-0.0.0.0}:443:443"
+      - "${HTTPS_ADDRESS:-0.0.0.0}:443:443/udp" # HTTP/3
 
 volumes:
   db:

@@ -61,6 +61,9 @@ docker compose exec api cat /data/first-login.txt
 **To let others use it over HTTPS**, point a domain at the server, open ports 80 and 443, put `DOMAIN=<the domain>`
 in `.env` and add `--profile https`. [Caddy](https://caddyserver.com/) gets and renews a Let's Encrypt certificate
 and passes everything to the dashboard ([Caddyfile](Caddyfile)). Sign in as `root` first and change its password.
+Plain `http://` is sent on to `https://`; cookies are marked `Secure`, browsers are told to use HTTPS for a year (HSTS),
+and pages cannot be framed by other sites. To try it on this computer first, use `DOMAIN=localhost` and
+`HTTPS_ADDRESS=127.0.0.1`: Caddy then signs with its own certificate authority, which browsers warn about.
 
 To search pictures by description too, put the RemoteCLIP model in `ai-service/models` (see
 [ai-service/README.md](ai-service/README.md)) and add `--profile search`. In Docker it runs on the CPU: about 22 s
