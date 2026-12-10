@@ -198,7 +198,7 @@ final class SarShipDetector {
     }
 
     /** Sums over squares in constant time. */
-    private static final class Integral {
+    static final class Integral {
         private final double[] s;
         private final int w;
         private final int h;

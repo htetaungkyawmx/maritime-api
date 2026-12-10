@@ -1,0 +1,54 @@
+# The whole dashboard on this computer: database, API and web, plus the RemoteCLIP helper with "--profile search".
+# Clone maritime-web next to this folder, put DB_PASSWORD in .env (never commit it), then:
+#   docker compose up --build                     # http://localhost:8081
+#   docker compose --profile search up --build    # with search by description; needs ai-service/models first
+# Everything is published on 127.0.0.1 only: put HTTPS and a firewall in front before opening it to others.
+name: maritime
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: maritime
+      POSTGRES_USER: maritime
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?put DB_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maritime -d maritime"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/maritime
+      DB_USER: maritime
+      DB_PASSWORD: ${DB_PASSWORD}
+      CLIP_URL: http://clip:8090
+      ALLOWED_ORIGINS: http://localhost:8081,http://127.0.0.1:8081
+    volumes:
+      # pictures and the first sign-in password (data/first-login.txt inside the volume)
+      - data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  clip:
+    build: ai-service
+    profiles: [search]
+    volumes:
+      - ./ai-service/models:/app/models:ro
+
+  web:
+    build: ../maritime-web
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:8081:80"
+
+volumes:
+  db:
+  data:

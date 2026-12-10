@@ -1,6 +1,12 @@
 package com.mdt.maritime.detection;
 
 import com.mdt.maritime.common.Errors;
+import com.mdt.maritime.common.Kml;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import com.mdt.maritime.common.GeoJson.Feature;
 import com.mdt.maritime.common.GeoJson.FeatureCollection;
 import jakarta.validation.Valid;
@@ -35,6 +41,32 @@ class DetectionController {
         PageRequest page = PageRequest.of(0, filter.limitOrDefault(), Sort.by("confidence").descending());
         return new FeatureCollection<>(detections.findAll(filter.toSpecification(), page)
                 .map(DetectionView::feature).getContent());
+    }
+
+    /** The same results as KML, for Google Earth, chart plotters and SAR planning tools. */
+    @GetMapping("/export.kml")
+    ResponseEntity<String> kml(@Valid @ParameterObject @ModelAttribute DetectionFilter filter) {
+        PageRequest page = PageRequest.of(0, filter.limitOrDefault(), Sort.by("confidence").descending());
+        List<Detection> found = detections.findAll(filter.toSpecification(), page).getContent();
+        Kml k = new Kml("Maritime safety detections", "%d results. Confidence is how sure the system is; check before acting."
+                .formatted(found.size()))
+                .style("alert", "ff3d7aff", 2, "403d7aff")
+                .style("vessel", "ffffd47f", 2, "40ffd47f")
+                .style("other", "ffdfd3c9", 2, "40dfd3c9");
+        for (Detection d : found) {
+            String style = d.getLabel().equals("vessel") ? "vessel" : d.getConfidence() >= 0.7 ? "alert" : "other";
+            String name = String.format(Locale.ROOT, "%s %.0f%%", d.getLabel().replace('_', ' '), 100 * d.getConfidence());
+            StringBuilder why = new StringBuilder(d.getExplanation().summary());
+            d.getExplanation().factors().forEach(f -> why.append('\n').append(f.name()).append(": ").append(f.value()));
+            why.append("\nSeen ").append(d.getCapturedAt()).append(" UTC; ").append(d.getStatus().name().toLowerCase(Locale.ROOT))
+                    .append("; model ").append(d.getModel());
+            if (d.getOutline() != null && d.getOutline().size() >= 3) {
+                k.polygon(name, why.toString(), style, List.of(d.getOutline()));
+            }
+            k.point(name, why.toString(), style, d.getLat(), d.getLon());
+        }
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"detections.kml\"")
+                .contentType(MediaType.parseMediaType(Kml.MEDIA_TYPE)).body(k.build());
     }
 
     @GetMapping("/{id}")

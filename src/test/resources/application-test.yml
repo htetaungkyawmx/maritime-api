@@ -14,3 +14,5 @@ maritime:
     enabled: false # tests never call the real service
   danish-ais:
     enabled: false
+  clip:
+    enabled: false

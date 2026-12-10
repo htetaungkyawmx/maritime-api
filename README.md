@@ -1,34 +1,28 @@
 # Maritime API
 
-The backend of the maritime safety dashboard. It brings in real satellite radar pictures, finds ships and hazards
-in them, checks every ship against AIS to flag ships that do not report themselves, predicts where objects drift,
-and raises alerts.
+The backend of the maritime safety dashboard. It brings in real, free satellite pictures (radar, optical and
+thermal), finds ships and hazards in them, finds what an operator describes in words or shows in an example picture,
+checks every ship against AIS to flag ships that do not report themselves, finds suspicious behaviour in ships' AIS
+tracks backed by the pictures, predicts where objects drift, and raises alerts.
 
-> **Not a trained AI model yet.** Ships in satellite radar are found with CFAR, the standard method in operational
-> ship detection; other objects and oil slicks are found with rules on brightness, size and shape. Drift uses a
-> simple wind-and-current model. Check results before acting on them, and do not use this for real rescue
-> decisions until it has been validated.
+> **No model trained for this project.** Ships are found with CFAR, the standard method in operational ship
+> detection, on radar, optical and thermal pictures alike; other objects and oil slicks with rules on brightness,
+> size and shape. Search by description or example uses RemoteCLIP, a published model, as it is. Drift uses a
+> wind-and-current model checked against real drifting buoys. Check results before acting on them, and do not use
+> this for real rescue decisions until it has been validated at sea.
 
 ## Real data it uses
 
 | Data | Source | Notes |
 |---|---|---|
 | Radar pictures | Sentinel-1 (Copernicus, ESA), terrain-corrected (RTC), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/sentinel-1-rtc) | Free, no account. 10 m pixels, through cloud, day and night. Each place every few days, about a day after it is taken. Credit: "Contains modified Copernicus Sentinel data [year]". |
+| Optical pictures | Sentinel-2 L2A true colour (Copernicus, ESA), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a) | Free, no account. 10 m pixels, by day; clouds hide the sea. Each place every 5 days. Same credit as Sentinel-1. |
+| Thermal pictures | Landsat 8 and 9 Collection 2 surface temperature, band 10 (USGS), from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/landsat-c2-l2) | Free, public domain. Measured at 100 m, delivered at 30 m. Each place every 8 days. Kelvin = value × 0.00341802 + 149. |
+| Search by words or pictures | [RemoteCLIP](https://github.com/ChenDelong1999/RemoteCLIP) ViT-B-32 | Apache-2.0. Runs on this computer through [ai-service](ai-service/README.md); optional. |
 | AIS ship positions | [Danish Maritime Authority](https://www.dma.dk/safety-at-sea/navigational-information/ais-data) ([files](http://aisdata.ais.dk/)) | Free, Danish waters only. One ZIP per day, about 600 MB. Fetched for one picture at a time; only ships near it are kept. |
 | AIS ship positions | Your own CSV or ZIP | NOAA MarineCadastre and Danish files work as they are. For other places, from your AIS provider. |
 | Wind, waves, currents | [Open-Meteo](https://open-meteo.com/) | CC BY 4.0. The free service is for non-commercial use only. |
 | Coastline | The earth-lands-500m map of the geo-maps project, packed by [tools/build_coastline.py](tools/build_coastline.py) | About 500 m accurate: harbours and piers are often missing. |
-
-### What it found on real pictures
-
-Single checks, not a validation:
-
-- **Singapore Strait off Changi, 8 Dec 2026 11:24 UTC** (Sentinel-1D, 22 km × 18 km): 169 objects, almost all of them
-  ships at anchor or in the traffic lanes. There is no free AIS history for Singapore, so they could not be checked.
-- **Skagen, Denmark, 6 Dec 2026 16:53 UTC** (Sentinel-1D, 24 km × 22 km), with the Danish authority's AIS for that hour:
-  26 ships found, and 8 smaller returns. All 11 large, bright ones (28 dB or more above the sea) matched an AIS ship, 30 to 440 m from its
-  reported position. Of the 15 fainter ones, 6 matched and 9 did not: small boats that need not carry AIS, a barge
-  next to a tug, objects in Skagen harbour, or false alarms. That is what operators review.
 
 ## Run
 
@@ -44,6 +38,29 @@ mvn spring-boot:run
 
 The first run creates the tables. The API is listed at <http://localhost:8080/swagger-ui.html>; sign in to the
 dashboard first to try it there.
+
+### With Docker
+
+Only Docker is needed. Clone the `maritime-web` repository next to this folder, then:
+
+```bash
+echo "DB_PASSWORD=$(openssl rand -hex 16)" > .env
+```
+
+```bash
+docker compose up --build
+```
+
+The dashboard is at <http://localhost:8081> and the API at <http://localhost:8080>, both on this computer only. The
+first sign-in password is in the API's data volume:
+
+```bash
+docker compose exec api cat /data/first-login.txt
+```
+
+To search pictures by description too, put the RemoteCLIP model in `ai-service/models` (see
+[ai-service/README.md](ai-service/README.md)) and add `--profile search`. It runs on the CPU, about 7 s per search.
+`.env` holds the database password: never commit it.
 
 ## Sign in
 
@@ -71,9 +88,11 @@ mvn test
 
 ## How it works
 
-1. Find pictures of an area: `GET /sentinel/scenes?bbox=minLon,minLat,maxLon,maxLat&days=14`
-2. Bring one in: `POST /sentinel/imports` with `{"sceneId", "minLon", "minLat", "maxLon", "maxLat"}`. The area is cut
-   out at 10 m per pixel, at most 20 km across. Or upload your own picture with `POST /images`.
+1. Find pictures of an area: `GET /sentinel/scenes?bbox=minLon,minLat,maxLon,maxLat&days=14&satellite=sentinel-1`.
+   `satellite` is `sentinel-1` (radar, the default), `sentinel-2` (optical) or `landsat` (thermal).
+2. Bring one in: `POST /sentinel/imports` with `{"sceneId", "minLon", "minLat", "maxLon", "maxLat", "satellite"}`. The
+   area is cut out at 10 m per pixel (Landsat: 30 m), at most 20 km across. Or upload your own picture with
+   `POST /images`.
 3. Analyse it: `POST /jobs` with `{"imageId"}` returns a job at once; ask `GET /jobs/{id}` until it is `SUCCEEDED`.
 4. Get the results: `GET /detections?imageId=...`
 5. Check the ships against AIS: in Danish waters `POST /images/{id}/ais/danish`; anywhere else upload a file with
@@ -85,7 +104,7 @@ Every path starts with `/api/v1`.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sentinel/scenes?bbox=&days=` | Sentinel-1 pictures of the area from the last `days` days (1 to 60), newest first, with how much of the area each covers |
+| `GET /sentinel/scenes?bbox=&days=&satellite=` | Pictures of the area from the last `days` days (1 to 180), newest first, with how much of the area each covers and, for optical and thermal, how cloudy the scene is |
 | `POST /sentinel/imports` | Cuts the area out of one picture and adds it as an image |
 | `POST /images` | Uploads a picture (GeoTIFF, PNG, JPG) |
 | `GET /images`, `GET /images/{id}` | Pictures |
@@ -94,17 +113,24 @@ Every path starts with `/api/v1`.
 | `GET /jobs/{id}` | Whether a job is done, and how long it took |
 | `POST /searches` | Searches a picture by text or by example pictures (up to 5) |
 | `GET /detections` | Results as GeoJSON |
+| `GET /detections/export.kml` | The same results as KML, for Google Earth, chart plotters and SAR planning tools (same filters) |
 | `GET /detections/{id}` | One result |
 | `PATCH /detections/{id}` | An operator marks a result `CONFIRMED` or `REJECTED` |
 | `POST /detections/{id}/drift` | Predicts where the object drifts, up to 72 hours |
 | `GET /detections/{id}/drift` | Earlier predictions |
+| `GET /detections/{id}/drift/{driftId}/search-area?hour=&factor=&format=json\|geojson\|kml` | An IAMSAR-style search plan for one hour (default: the last): datum, E, R, square, the rectangle holding 90% of the runs, and a pattern |
 | `GET /detections/{id}/sea?at=now` | Wind, waves, current, water and air temperature and visibility at the object (Open-Meteo; by default at the time the picture was taken; cached 30 minutes) |
 | `GET /detections/{id}/closeup?size=320&color=ff7a3d` | The picture around the object, enlarged, with corner marks and a scale bar (PNG) |
 | `POST /ais` | Loads AIS positions from a CSV or ZIP (`file`), then checks the pictures they reach for dark vessels |
 | `POST /images/{id}/ais/danish` | Fetches the Danish Maritime Authority's AIS for the hour around the picture; takes a few minutes |
 | `GET /ais` | AIS files loaded |
 | `GET /images/{id}/ais` | Each ship in the picture with its AIS verdict (`MATCHED`, `DARK`, `NO_AIS_DATA`), and the AIS ships in the picture |
-| `GET /alerts` | Alerts (`kind`: `HAZARD` or `DARK_VESSEL`) |
+| `GET /vessels?from=&to=&bbox=` | Ships in the loaded AIS, those with findings first |
+| `GET /vessels/{mmsi}?from=&to=` | One ship's past: its track, findings, the satellite pictures that show it or not, and a timeline |
+| `GET /vessels/{mmsi}/track.kml` | One ship's track, findings and satellite sightings as KML |
+| `GET /vessels/events?from=&to=&minConfidence=` | Behaviour worth a second look, most certain first |
+| `POST /vessels/analyses` | Checks all AIS in `{"from", "to", "minLon", "minLat", "maxLon", "maxLat"}` (all optional) again; also runs after each AIS load |
+| `GET /alerts` | Alerts (`kind`: `HAZARD`, `DARK_VESSEL` or `SUSPICIOUS`) |
 | `POST /alerts/{id}/ack` | Marks an alert as seen |
 | `GET /reports/{imageId}` | A report on one picture |
 | `GET /metrics` | Processing times and false-alarm rate |
@@ -121,7 +147,7 @@ is the direction it flows **toward** (`currentTowardDeg`).
 
 | `AI_ENGINE` | What it does |
 |---|---|
-| `rules` (default) | Satellite radar: [SarShipDetector](src/main/java/com/mdt/maritime/ai/SarShipDetector.java). Close-ups and optical pictures: [RuleBasedDetector](src/main/java/com/mdt/maritime/ai/RuleBasedDetector.java). |
+| `rules` (default) | Satellite radar: [SarShipDetector](src/main/java/com/mdt/maritime/ai/SarShipDetector.java). Satellite optical and thermal: [SpotDetector](src/main/java/com/mdt/maritime/ai/SpotDetector.java). Close-ups: [RuleBasedDetector](src/main/java/com/mdt/maritime/ai/RuleBasedDetector.java). Search: [VisualSearch](src/main/java/com/mdt/maritime/ai/VisualSearch.java) with RemoteCLIP, when it runs. |
 | `mock` | Random results, for tests |
 
 **Satellite radar** (sensor `SAR`, pixels of 5 m or more, such as Sentinel-1):
@@ -140,7 +166,28 @@ is the direction it flows **toward** (`currentTowardDeg`).
 - Dark, smooth patches of 0.02 km² or more, 5 standard deviations darker than the sea: `oil_spill`. Calm water in
   low wind looks the same.
 
-**Close-ups** (pixels under 5 m, or optical pictures): bright objects are sorted by size and shape:
+**Satellite optical** (sensor `EO`, pixels of 5 m or more, such as Sentinel-2): the same ring test, on the strongest
+of red, green and blue, because red and green hulls are as bright as the sea on average but not in their own colour.
+
+- A ship candidate is at least 5 standard deviations and 30 levels (of 255) brighter than the sea 150 to 450 m
+  around it. A difference, not a ratio: haze and sun glint lift the whole sea and shrink every ratio.
+- Clouds: patches of 0.08 km² or more, 2.5 times the sea's usual brightness. The sea within 1 km of them is not
+  searched, and each result says how much of the sea that was.
+- Small clouds fade out over several pixels; ships have sharp edges. A spot whose largest step between neighbouring
+  pixels is under half its contrast is left out. On the Singapore picture below, cloud bits scored 0.28 to 0.57 and
+  ships 0.52 or more.
+- Long thin streaks (500 m or more, 8 times longer than wide) are wakes or breaking waves.
+- Spots closer than 120 m, or than 0.8 of the longer one's length, are one object.
+- 15 m or longer: `vessel`, 55% confidence at 5 standard deviations to 95% at 45. Smaller: `unknown_object`, at most
+  65%.
+
+**Satellite thermal** (sensor `THERMAL`, such as Landsat surface temperature): spots at least 1.5 K and 5 standard
+deviations warmer than the sea around them. Cloud has no temperature and is skipped. The sensor measures 100 m
+squares, so a person or life raft never shows and most ships under 150 m do not either. Results are
+`unknown_object`, at most 80%: "a warm spot, often a ship in the sun or its engine"; 10 K or more is "a fire, a flare
+or a large engine".
+
+**Close-ups** (pixels under 5 m): bright objects are sorted by size and shape:
 
 | Length | Length ÷ width | Label |
 |---|---|---|
@@ -154,9 +201,72 @@ is the direction it flows **toward** (`currentTowardDeg`).
 [DemoScene.java](src/test/java/com/mdt/maritime/ai/DemoScene.java) makes a synthetic close-up with each kind of
 object, for the tests.
 
+**Search by words or example pictures** (`POST /searches`), when the [RemoteCLIP helper](ai-service/README.md) runs and
+the picture is optical or thermal:
+
+- The sea is cut into squares of 96 pixels (about 1 km on Sentinel-2), half overlapping, plus one square around each
+  object the detectors found. RemoteCLIP compares each with the description and with ten ordinary scenes (open sea,
+  waves, a wake, clouds, land, a coast, a harbour, a ship, a boat, an oil slick), leaving out the ones of the same
+  kind as the description.
+- A square is a result if the description wins against the ordinary scenes and the square stands out from the rest of
+  the picture by 4 robust standard deviations (median and MAD), or by 2 where the detectors also found an object.
+  That second rule is what lets "a ship" find ships in a busy strait, where ships are too common for any one to
+  stand out.
+- Example pictures: squares closer to the examples than to the usual look of the picture.
+- Each result says how far it stood out, what it beat and by how much, and that nothing was retrained.
+- On radar, RemoteCLIP was unreliable in tests (it learnt from photos), so radar searches use the rules and keywords.
+
 **To plug in a trained model**, write a class that implements
 [AiEngine.java](src/main/java/com/mdt/maritime/ai/AiEngine.java), for example one that calls a Python service over
 HTTP. Nothing else needs to change.
+
+## Accuracy, false alarms and time
+
+### By picture type and sea condition
+
+[DetectorBenchmark](src/test/java/com/mdt/maritime/ai/DetectorBenchmark.java) makes pictures where every ship's place
+and size is known: 8 pictures of 15 × 15 km per row (Landsat: 15 × 15 km at 30 m), 30 ships each, 15 to 330 m long. A
+ship counts as found within 100 m of its place (thermal: 150 m). Anything else found is a false alarm. Times are on
+an Apple laptop, after reading the picture.
+
+| Picture | Condition | Ships under 50 m | 50 to 150 m | Over 150 m | False alarms per 100 km² | Position error (median) | Time per 100 km² |
+|---|---|---|---|---|---|---|---|
+| Radar (Sentinel-1) | calm sea | 12 of 51 (24%) | 72 of 78 (92%) | 111 of 111 (100%) | 0.0 | 0 m | 0.04 s |
+| Radar (Sentinel-1) | rough sea, 6 dB brighter | 8 of 53 (15%) | 72 of 84 (86%) | 103 of 103 (100%) | 0.0 | 0 m | 0.03 s |
+| Radar (Sentinel-1) | sea 6 dB darker across the picture | 7 of 49 (14%) | 79 of 85 (93%) | 106 of 106 (100%) | 0.0 | 0 m | 0.03 s |
+| Optical (Sentinel-2) | clear | 48 of 50 (96%) | 83 of 83 (100%) | 107 of 107 (100%) | 0.0 | 1 m | 0.04 s |
+| Optical (Sentinel-2) | haze | 44 of 63 (70%) | 67 of 70 (96%) | 107 of 107 (100%) | 0.0 | 2 m | 0.03 s |
+| Optical (Sentinel-2) | sun glint | 48 of 59 (81%) | 76 of 82 (93%) | 98 of 99 (99%) | 0.0 | 2 m | 0.03 s |
+| Optical (Sentinel-2) | small clouds | 45 of 49 (92%) | 89 of 91 (98%) | 100 of 100 (100%) | 0.0 | 2 m | 0.03 s |
+| Thermal (Landsat) | clear | – | 0 of 107 (0%) | 53 of 133 (40%) | 0.0 | 12 m | 0.01 s |
+| Thermal (Landsat) | noisy | – | 0 of 121 (0%) | 40 of 119 (34%) | 0.1 | 31 m | 0.00 s |
+
+```bash
+mvn -q test-compile && java -cp target/classes:target/test-classes:$(mvn -q dependency:build-classpath -Dmdep.outputFile=/dev/stdout) com.mdt.maritime.ai.DetectorBenchmark
+```
+
+- Made-up pictures flatter any method: real seas have whitecaps, rain cells, oil platforms and buoys. Position
+  errors here only show the method adds almost none; on real pictures they come from the satellite (about 10 m for
+  Sentinel-1 and -2, 12 m for Landsat) and, against AIS, from the time between the picture and the AIS report.
+- Small boats under 50 m are often missed on radar: they are only a few decibels brighter than the sea.
+- Thermal finds only large ships, by the sensor's 100 m measurement, not the method.
+
+### On real pictures
+
+Single checks, not a validation:
+
+| Picture | Found | Checked against | Result |
+|---|---|---|---|
+| Sentinel-1 radar, Skagen, 6 Dec 2026 (24 × 22 km) | 26 ships, 8 smaller returns | Danish AIS for that hour | All 11 large, bright ones matched an AIS ship, 30 to 440 m from its report. 6 of 15 fainter ones matched; the other 9 are boats that need not carry AIS, a barge, harbour objects or false alarms. |
+| Sentinel-1 radar, Singapore Strait, 8 Dec 2026 (22 × 18 km) | 169 | Nothing free | Almost all ships at anchor or in the lanes, by eye. |
+| Sentinel-2 optical, Singapore Strait, 22 Aug 2026 (19 × 14 km, 13% cloud in the scene) | 86 in 0.5 s | By eye, each one enlarged | 79 clearly ships or boats; 3 not (a small cloud, two structures on the shore the 500 m coastline misses); 4 too faint to tell. |
+| Landsat 8 thermal, Singapore Strait, 1 Jul 2026 (30 m, cloudy) | 7 warm spots, 1.7 to 3.9 K | Same picture's colour bands | All in the eastern anchorage, where ships lie; at 30 m the colour bands cannot confirm each one. |
+| RemoteCLIP search on the Sentinel-2 picture | "a ship": 18; "an oil spill", "an orange life raft": none | The detector's 86 | All 18 on detected ships; nothing else found. A life raft is far smaller than a 10 m pixel. About 7 s per search. |
+
+### While in use
+
+`GET /metrics` and the dashboard's Metrics tab count, by sensor, what operators confirm or mark as false alarms, and
+the time each picture took. Drift accuracy is in [Drift](#drift).
 
 ## Dark vessels (AIS)
 
@@ -181,6 +291,35 @@ checked again after every analysis and every AIS load.
 **Danish AIS** (`POST /images/{id}/ais/danish`): the authority's day file is read as it downloads, and only positions
 within 0.2° of the picture and an hour of it are kept; nothing else is stored. A picture near midnight reads both
 days. The import counts as covering that whole area and hour, so a ship with no AIS there is dark, not unknown.
+
+## Ship behaviour
+
+[TrackAnalyser](src/main/java/com/mdt/maritime/vessel/TrackAnalyser.java) checks every ship's AIS track each time AIS
+is loaded. Each finding says why, with the numbers, how sure it is, and what else could explain it. None is proof.
+
+| Finding | When | Confidence |
+|---|---|---|
+| `AIS_GAP` | No report for 2 hours or more, with both ends more than 5 km from land | 50% for 2 h, rising to 75%; +10% if it was under way but hardly moved while silent; −15% for tugs, pilots, military and other service ships |
+| `LOITERING` | Under 2 knots for 3 hours or more, within 5 km, more than 5 km from land | 45% to 70%; −15% for fishing boats. Service ships are skipped |
+| `MEETING` | Two ships within 500 m, both under 3 knots, for an hour or more, more than 5 km from land: how ship-to-ship transfers look | 55% to 80%; +10% if one is a tanker; −15% for two fishing boats. Tugs and other service ships are skipped |
+| `POSITION_JUMP` | Two reports further apart than 50 knots allows, and 2 km or more | 60% to 90%: false positions, a faulty GPS, or two ships sharing an MMSI |
+| `IDENTITY_CHANGE` | More than one name or kind of ship under one MMSI | 50% to 60% |
+
+[SatelliteEvidence](src/main/java/com/mdt/maritime/vessel/SatelliteEvidence.java) then adds what pictures in the
+dashboard show, as they do not depend on what a ship chooses to broadcast:
+
+- A ship with no AIS in a picture taken while a ship was silent, within 10 km of its path: +15%, "likely this ship".
+- Two ships within 1 km of a meeting point in one picture: +10%; one ship: +5%.
+- A ship where one was loitering: +5%.
+
+Findings of 70% or more raise a `SUSPICIOUS` alert. The same finding is stored once, however often AIS is loaded.
+
+**A ship's past** (`GET /vessels/{mmsi}`, and the Ships tab): its track, its findings, and each picture taken while
+it was in it. `SEEN` means a ship was found within 500 m of where its AIS put it at that moment; `NOT_SEEN` means none
+was, which on radar suggests a false AIS position for a large ship. The timeline puts all of it in order.
+
+AIS from shore reaches about 40 nautical miles, and messages collide in busy waters, so gaps far out or in crowded
+anchorages are often the receivers', not the ship's. Each finding says so.
 
 ## Drift
 
@@ -227,6 +366,23 @@ To run it again, download tracks from `https://erddap.aoml.noaa.gov/gdp/erddap/t
 `<tracks.csv> <out.csv> <cache-dir> [max starts] [sweep]` on the test classpath. It takes about 20 minutes because
 Open-Meteo allows only so many requests a minute.
 
+### Search plan
+
+[SearchArea](src/main/java/com/mdt/maritime/drift/SearchArea.java) lays a prediction out the way IAMSAR volume II plans
+a search for a point datum:
+
+- **Datum**: the most likely position at the chosen hour.
+- **Total probable error** E = √(X² + Y² + De²): X = 0.1 NM (where the object was when seen; satellite pictures place
+  it within tens of metres), Y = 0.1 NM (the searching unit's GNSS), De = 30% of the distance drifted.
+- **Search radius** R = f × E, with f = 1.1 for a first search; pass `factor` (commonly 1.6, 2.0, 2.3) to widen later
+  searches. The square of side 2R is laid along the drift.
+- Next to it, the smallest rectangle along the drift that holds 90% of the model's runs, which accounts for this
+  wind and current instead of a rule of thumb.
+- **Pattern**: sector or expanding square for a small, well-known area; parallel sweep along the drift for a long one.
+
+Track spacing depends on the searching unit's sweep width for the object and the weather, which this does not know.
+It is for planning; the SAR mission coordinator decides.
+
 ## Before putting it on a shared server
 
 - **No HTTPS yet.** That is why only this computer can reach it (`SERVER_ADDRESS`).
@@ -249,4 +405,5 @@ Open-Meteo allows only so many requests a minute.
 
 `DB_URL`, `DB_USER`, `DB_PASSWORD`, `PORT`, `SERVER_ADDRESS`, `UPLOAD_DIR`, `FIRST_LOGIN_FILE`, `AI_ENGINE`,
 `WEATHER_ENABLED`, `WEATHER_API_KEY`, `WEATHER_FORECAST_URL`, `WEATHER_MARINE_URL`,
-`SENTINEL_ENABLED`, `SENTINEL_STAC_URL`, `SENTINEL_DATA_URL`, `DANISH_AIS_ENABLED`, `DANISH_AIS_URL`
+`SENTINEL_ENABLED`, `SENTINEL_STAC_URL`, `SENTINEL_DATA_URL`, `DANISH_AIS_ENABLED`, `DANISH_AIS_URL`,
+`CLIP_ENABLED` (default true; off, searches use the rules), `CLIP_URL` (default `http://127.0.0.1:8090`)

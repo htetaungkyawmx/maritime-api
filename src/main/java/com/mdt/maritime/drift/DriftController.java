@@ -1,6 +1,16 @@
 package com.mdt.maritime.drift;
 
 import com.mdt.maritime.common.Errors;
+import com.mdt.maritime.common.GeoJson.Feature;
+import com.mdt.maritime.common.GeoJson.FeatureCollection;
+import com.mdt.maritime.common.GeoJson.Geometry;
+import com.mdt.maritime.common.Kml;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.mdt.maritime.detection.Detection;
 import com.mdt.maritime.detection.DetectionRepository;
 import jakarta.validation.Valid;
@@ -75,5 +85,82 @@ class DriftController {
             throw Errors.notFound("Detection", id);
         }
         return predictions.findByDetectionIdInOrderByCreatedAtDesc(List.of(id)).stream().map(DriftResponse::from).toList();
+    }
+
+    /**
+     * A search plan for one hour of a prediction (default: its last hour), as JSON, GeoJSON or KML for SAR planning
+     * tools. {@code factor} widens a later search: R = factor × E.
+     */
+    @GetMapping("/{driftId}/search-area")
+    ResponseEntity<?> searchArea(@PathVariable UUID id, @PathVariable UUID driftId, @RequestParam(required = false) Integer hour,
+                                 @RequestParam(required = false) @DecimalMin("0.5") @DecimalMax("5") Double factor,
+                                 @RequestParam(defaultValue = "json") String format) {
+        DriftPrediction p = predictions.findById(driftId).filter(d -> d.getDetectionId().equals(id))
+                .orElseThrow(() -> Errors.notFound("Drift prediction", driftId));
+        SearchArea.Plan plan = SearchArea.plan(p, hour == null ? p.getHours() : hour, factor);
+        String name = "search-area-%s-h%d".formatted(driftId.toString().substring(0, 8), plan.hour());
+        return switch (format.toLowerCase(Locale.ROOT)) {
+            case "json" -> ResponseEntity.ok(plan);
+            case "geojson" -> ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + ".geojson\"")
+                    .contentType(org.springframework.http.MediaType.parseMediaType("application/geo+json"))
+                    .body(geoJson(p, plan));
+            case "kml" -> ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + ".kml\"")
+                    .contentType(org.springframework.http.MediaType.parseMediaType(Kml.MEDIA_TYPE))
+                    .body(kml(p, plan));
+            default -> throw Errors.badRequest("format must be json, geojson or kml");
+        };
+    }
+
+    private static FeatureCollection<Map<String, Object>> geoJson(DriftPrediction p, SearchArea.Plan plan) {
+        List<Feature<Map<String, Object>>> features = new ArrayList<>();
+        features.add(new Feature<>(null, Geometry.point(plan.datumLat(), plan.datumLon()), Map.of("name", "Datum", "time",
+                plan.time().toString(), "summary", plan.explanation().summary())));
+        features.add(new Feature<>(null, Geometry.line(p.getPath().subList(0, plan.hour() + 1).stream()
+                .map(s -> List.of(s.lon(), s.lat())).toList()), Map.of("name", "Drift")));
+        features.add(new Feature<>(null, new Geometry("Polygon", List.of(plan.square())), Map.of("name", "IAMSAR search square",
+                "radiusNm", plan.radiusNm(), "eNm", plan.eNm(), "factor", plan.factor(), "pattern", plan.pattern())));
+        if (plan.rectangle() != null) {
+            features.add(new Feature<>(null, new Geometry("Polygon", List.of(plan.rectangle())), Map.of("name",
+                    "Nine tenths of the runs", "lengthNm", plan.rectangleLengthNm(), "widthNm", plan.rectangleWidthNm())));
+        }
+        zones(p, plan.hour()).ifPresent(z -> {
+            features.add(new Feature<>(null, new Geometry("MultiPolygon", z.zone90().stream().map(List::of).toList()),
+                    Map.of("name", "90% of the runs", "areaKm2", z.area90Km2())));
+            features.add(new Feature<>(null, new Geometry("MultiPolygon", z.zone50().stream().map(List::of).toList()),
+                    Map.of("name", "50% of the runs", "areaKm2", z.area50Km2())));
+        });
+        return new FeatureCollection<>(features);
+    }
+
+    private static String kml(DriftPrediction p, SearchArea.Plan plan) {
+        String why = plan.explanation().factors().stream().map(f -> f.name() + ": " + f.value())
+                .reduce((a, b) -> a + "\n" + b).orElse("");
+        Kml k = new Kml("Search area " + plan.time() + " UTC", plan.explanation().summary() + "\n" + why)
+                .style("datum", "ff3d7aff", 2, null)
+                .style("drift", "ffffc85c", 3, null)
+                .style("square", "ff20b0ff", 3, "2620b0ff")
+                .style("runs", "ffffffff", 2, "1affffff")
+                .point("Datum", plan.explanation().summary(), "datum", plan.datumLat(), plan.datumLon())
+                .line("Drift", "Most likely path from where it was seen", "drift", p.getPath().subList(0, plan.hour() + 1).stream()
+                        .map(s -> List.of(s.lon(), s.lat())).toList())
+                .polygon("IAMSAR search square", plan.pattern(), "square", List.of(plan.square()));
+        if (plan.rectangle() != null) {
+            k.polygon("Nine tenths of the runs", "%.1f × %.1f NM".formatted(plan.rectangleLengthNm(), plan.rectangleWidthNm()),
+                    "runs", List.of(plan.rectangle()));
+        }
+        zones(p, plan.hour()).ifPresent(z -> {
+            k.folder("Where the runs are");
+            z.zone90().forEach(ring -> k.polygon("90% of the runs", null, "runs", List.of(ring)));
+            z.zone50().forEach(ring -> k.polygon("50% of the runs", null, "runs", List.of(ring)));
+            k.endFolder();
+        });
+        return k.build();
+    }
+
+    private static java.util.Optional<Spread.Hour> zones(DriftPrediction p, int hour) {
+        return p.getSpread() == null ? java.util.Optional.empty()
+                : p.getSpread().hours().stream().filter(z -> z.hour() == hour).findFirst();
     }
 }

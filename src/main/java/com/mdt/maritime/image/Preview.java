@@ -15,9 +15,9 @@ import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import lombok.extern.slf4j.Slf4j;
 
-/** A small PNG of a satellite image, for showing on the map. */
+/** A small PNG of a satellite image, for showing on the map; also the picture as plain RGB for the search. */
 @Slf4j
-final class Preview {
+public final class Preview {
 
     private static final int MAX_SIZE = 2048;
 
@@ -26,6 +26,22 @@ final class Preview {
 
     /** Empty when Java cannot decode the picture, for example one with many spectral bands. */
     static Optional<byte[]> png(Path file) {
+        return rgb(file, MAX_SIZE).flatMap(img -> {
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                ImageIO.write(img, "png", out);
+                return Optional.of(out.toByteArray());
+            } catch (IOException e) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    /**
+     * The picture as 8-bit RGB with the same brightness stretch as the preview, at most {@code maxSize} pixels on
+     * its longer side. Empty when Java cannot decode it.
+     */
+    public static Optional<BufferedImage> rgb(Path file, int maxSize) {
         try (ImageInputStream in = ImageIO.createImageInputStream(file.toFile())) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
             if (!readers.hasNext()) {
@@ -34,12 +50,10 @@ final class Preview {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(in, true, true);
-                int step = Math.max(1, Math.ceilDiv(Math.max(reader.getWidth(0), reader.getHeight(0)), MAX_SIZE));
+                int step = Math.max(1, Math.ceilDiv(Math.max(reader.getWidth(0), reader.getHeight(0)), maxSize));
                 ImageReadParam param = reader.getDefaultReadParam();
                 param.setSourceSubsampling(step, step, 0, 0);
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                ImageIO.write(toRgb(reader.read(0, param)), "png", out);
-                return Optional.of(out.toByteArray());
+                return Optional.of(toRgb(reader.read(0, param)));
             } finally {
                 reader.dispose();
             }

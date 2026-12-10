@@ -56,12 +56,13 @@ class SentinelServiceTest {
 
     @Test
     void bringsInTheAreaAtTenMetresPerPixel() throws Exception {
-        when(pc.scene(ID)).thenReturn(SCENE);
-        doAnswer(i -> Files.write(i.getArgument(4), new byte[1234])).when(pc).download(eq(ID), eq(SKAGEN), anyInt(), anyInt(), any());
+        when(pc.scene(Mission.SENTINEL_1, ID)).thenReturn(SCENE);
+        doAnswer(i -> Files.write(i.getArgument(5), new byte[1234])).when(pc)
+                .download(eq(Mission.SENTINEL_1), eq(ID), eq(SKAGEN), anyInt(), anyInt(), any());
 
         ImageResponse image = service.importArea(ID, SKAGEN);
 
-        verify(pc).download(ID, SKAGEN, 1900, 1890, dir.resolve("new.tif"));
+        verify(pc).download(Mission.SENTINEL_1, ID, SKAGEN, 1900, 1890, dir.resolve("new.tif"));
         assertThat(image.sensor()).isEqualTo(Sensor.SAR);
         assertThat(image.capturedAt()).isEqualTo(Instant.parse("2026-12-06T16:53:10Z"));
         assertThat(image.provider()).startsWith("Sentinel-1D (Copernicus, ESA) via Microsoft Planetary Computer: ascending orbit 117");
@@ -71,27 +72,49 @@ class SentinelServiceTest {
     }
 
     @Test
+    void bringsInOpticalAndThermalPicturesAtTheirOwnPixelSize() throws Exception {
+        PlanetaryComputer.Scene optical = new PlanetaryComputer.Scene("S2B_MSIL2A_20261205T032119_R118_T48NUG_20261205T070549",
+                Instant.parse("2026-12-05T03:21:19Z"), "Sentinel-2B", null, null, List.of(), SCENE.footprint(), SCENE.bounds(), 42.4);
+        PlanetaryComputer.Scene thermal = new PlanetaryComputer.Scene("LC09_L2SP_125059_20261130_02_T1",
+                Instant.parse("2026-11-30T03:16:00Z"), "Landsat 9", null, null, List.of(), SCENE.footprint(), SCENE.bounds(), 69.6);
+        when(pc.scene(Mission.SENTINEL_2, optical.id())).thenReturn(optical);
+        when(pc.scene(Mission.LANDSAT, thermal.id())).thenReturn(thermal);
+        doAnswer(i -> Files.write(i.getArgument(5), new byte[10])).when(pc).download(any(), any(), any(), anyInt(), anyInt(), any());
+
+        ImageResponse eo = service.importArea(Mission.SENTINEL_2, optical.id(), SKAGEN);
+        ImageResponse ir = service.importArea(Mission.LANDSAT, thermal.id(), SKAGEN);
+
+        verify(pc).download(Mission.SENTINEL_2, optical.id(), SKAGEN, 1900, 1890, dir.resolve("new.tif"));
+        verify(pc).download(Mission.LANDSAT, thermal.id(), SKAGEN, 633, 630, dir.resolve("new.tif"));
+        assertThat(eo.sensor()).isEqualTo(Sensor.EO);
+        assertThat(eo.filename()).isEqualTo(optical.id() + "_visual_10.5000_57.6400_10.8200_57.8100.tif");
+        assertThat(eo.provider()).contains("true colour").contains("42% cloud");
+        assertThat(ir.sensor()).isEqualTo(Sensor.THERMAL);
+        assertThat(ir.provider()).startsWith("Landsat 9 (USGS, NASA)").contains("surface temperature");
+    }
+
+    @Test
     void doesNotBringTheSameAreaInTwice() {
         SatelliteImage existing = SatelliteImage.builder().id(UUID.randomUUID()).build();
         when(images.findFirstByFilename(SentinelService.filename(ID, SKAGEN))).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> service.importArea(ID, SKAGEN)).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("already in the dashboard");
-        verify(pc, never()).download(any(), any(), anyInt(), anyInt(), any());
+        verify(pc, never()).download(any(), any(), any(), anyInt(), anyInt(), any());
     }
 
     @Test
     void refusesAreasTooBigOrOutsideThePicture() {
         assertThatThrownBy(() -> service.importArea(ID, new BoundingBox(10.0, 57.0, 11.0, 58.0)))
                 .hasMessageContaining("at most 20 km across");
-        when(pc.scene(ID)).thenReturn(SCENE);
+        when(pc.scene(Mission.SENTINEL_1, ID)).thenReturn(SCENE);
         assertThatThrownBy(() -> service.importArea(ID, new BoundingBox(8.0, 57.65, 8.3, 57.8)))
                 .hasMessageContaining("covers only 0%");
     }
 
     @Test
     void offersPicturesThatCoverTheAreaAndSaysWhichAreIn() {
-        when(pc.search(eq(SKAGEN), any(), any())).thenReturn(List.of(SCENE));
+        when(pc.search(eq(Mission.SENTINEL_1), eq(SKAGEN), any(), any())).thenReturn(List.of(SCENE));
         UUID imported = UUID.randomUUID();
         when(images.findFirstByFilename(SentinelService.filename(ID, SKAGEN)))
                 .thenReturn(Optional.of(SatelliteImage.builder().id(imported).build()));

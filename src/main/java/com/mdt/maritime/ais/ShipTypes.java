@@ -1,13 +1,13 @@
 package com.mdt.maritime.ais;
 
 /** AIS gives the kind of ship as a number from 20 to 99; files often keep the number. */
-final class ShipTypes {
+public final class ShipTypes {
 
     private ShipTypes() {
     }
 
     /** The kind of ship in words, or the text as given when it is not a known number. */
-    static String describe(String type) {
+    public static String describe(String type) {
         if (type == null || type.isBlank()) {
             return null;
         }

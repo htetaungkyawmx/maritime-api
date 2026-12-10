@@ -24,7 +24,8 @@ class JobResultWriter {
     @Transactional
     public void complete(Job job, SatelliteImage image, List<AiEngine.Finding> findings) {
         for (AiEngine.Finding finding : findings) {
-            Detection saved = detections.save(new Detection(job.getId(), image, finding, ai.modelName()));
+            Detection saved = detections.save(new Detection(job.getId(), image, finding,
+                    finding.model() != null ? finding.model() : ai.modelName()));
             events.publishEvent(new DetectionSaved(saved));
         }
         job.succeed();

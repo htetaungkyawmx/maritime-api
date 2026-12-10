@@ -36,7 +36,7 @@ maritime:
   upload-dir: ${UPLOAD_DIR:./data/uploads}
   first-login-file: ${FIRST_LOGIN_FILE:./data/first-login.txt}
   alert-min-confidence: 0.7
-  allowed-origins: http://localhost:3000,http://localhost:5173
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   # rules: finds objects by brightness, size and shape (default). mock: random results, for tests.
   ai:
     engine: ${AI_ENGINE:rules}
@@ -59,3 +59,7 @@ maritime:
   danish-ais:
     enabled: ${DANISH_AIS_ENABLED:true}
     url: ${DANISH_AIS_URL:https://s3.eu-central-1.amazonaws.com/aisdata.ais.dk}
+  clip:
+    # Search by description or example pictures with RemoteCLIP: start ai-service/clip_server.py first
+    enabled: ${CLIP_ENABLED:true}
+    url: ${CLIP_URL:http://127.0.0.1:8090}

@@ -1,0 +1,93 @@
+package com.mdt.maritime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import org.junit.jupiter.api.Test;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import tools.jackson.databind.JsonNode;
+
+/** AIS in the open South China Sea, east of Singapore: a tanker meets another ship, a third goes silent. */
+class VesselApiTest extends ApiTest {
+
+    private static final Instant T0 = Instant.parse("2026-11-20T00:00:00Z");
+
+    private static String csv() {
+        StringBuilder csv = new StringBuilder("MMSI,BaseDateTime,LAT,LON,SOG,COG,VesselName,VesselType\n");
+        for (int m = 0; m <= 240; m += 5) {
+            String at = T0.plusSeconds(m * 60L).toString().replace("Z", "");
+            csv.append(String.format(Locale.ROOT, "563000011,%s,2.0000,105.0000,0.3,90,DARK HORSE,80%n", at));
+            csv.append(String.format(Locale.ROOT, "563000012,%s,2.0018,105.0000,0.3,90,NIGHT OWL,70%n", at));
+        }
+        // 12 knots east, silent from 01:00 to 06:00, seen again only 1 km on
+        for (int m : new int[] {0, 30, 60, 360, 390}) {
+            String at = T0.plusSeconds(m * 60L).toString().replace("Z", "");
+            double lon = 105.3 + (m >= 360 ? 0.009 + (m - 360) * 0.0033 : m * 0.0033);
+            csv.append(String.format(Locale.ROOT, "563000013,%s,1.8000,%.4f,12,90,QUIET ONE,70%n", at, lon));
+        }
+        return csv.toString();
+    }
+
+    private List<JsonNode> suspicious() {
+        List<JsonNode> found = new ArrayList<>();
+        get("/alerts").body().forEach(a -> {
+            if (a.get("kind").asString().equals("SUSPICIOUS")) {
+                found.add(a);
+            }
+        });
+        return found;
+    }
+
+    @Test
+    void findsAMeetingAtSeaAndASilentShipOnceAisIsLoadedAndReconstructsEachShipsPast() {
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", file("south-china-sea.csv", csv().getBytes(StandardCharsets.UTF_8)));
+        Res loaded = postForm("/ais", form);
+        assertThat(loaded.status()).as("%s", loaded.body()).isEqualTo(201);
+
+        JsonNode events = get("/vessels/events").body();
+        List<String> kinds = new ArrayList<>();
+        events.forEach(e -> kinds.add(e.get("kind").asString()));
+        assertThat(kinds).contains("MEETING", "AIS_GAP", "LOITERING");
+        events.forEach(e -> {
+            if (e.get("kind").asString().equals("MEETING")) {
+                assertThat(e.get("mmsi").asLong()).isEqualTo(563000011L);
+                assertThat(e.get("otherMmsi").asLong()).isEqualTo(563000012L);
+                assertThat(e.get("confidence").asDouble()).isGreaterThanOrEqualTo(0.7);
+                assertThat(e.get("explanation").get("factors").toString()).contains("A tanker is involved");
+            }
+        });
+
+        assertThat(suspicious()).anySatisfy(a -> {
+            assertThat(a.get("detectionId").isNull()).isTrue();
+            assertThat(a.get("eventId").asString()).isNotBlank();
+            assertThat(a.get("mmsi").asLong()).isEqualTo(563000011L);
+            assertThat(a.get("message").asString()).startsWith("Meeting: Met another ship at sea");
+        }).anySatisfy(a -> assertThat(a.get("message").asString()).startsWith("AIS gap: AIS silent for 5 h at sea"));
+
+        // loading the same file again finds nothing new
+        int before = events.size();
+        postForm("/ais", form);
+        assertThat(get("/vessels/events").body().size()).isEqualTo(before);
+        assertThat(post("/vessels/analyses", java.util.Map.of()).body().get("added").asInt()).isZero();
+
+        JsonNode quiet = get("/vessels/563000013").body();
+        assertThat(quiet.get("name").asString()).isEqualTo("QUIET ONE");
+        assertThat(quiet.get("kind").asString()).isEqualTo("cargo ship");
+        assertThat(quiet.get("reports").asInt()).isEqualTo(5);
+        assertThat(quiet.get("track").size()).isEqualTo(5);
+        List<String> timeline = new ArrayList<>();
+        quiet.get("timeline").forEach(t -> timeline.add(t.get("what").asString()));
+        assertThat(timeline).containsExactly("AIS", "AIS_GAP", "AIS");
+
+        List<String> ships = new ArrayList<>();
+        get("/vessels").body().forEach(v -> ships.add(v.get("mmsi").asString()));
+        assertThat(ships).containsExactlyInAnyOrder("563000011", "563000012", "563000013");
+        assertThat(get("/vessels/123456789").status()).isEqualTo(404);
+    }
+}

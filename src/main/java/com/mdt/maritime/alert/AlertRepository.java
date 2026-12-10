@@ -8,18 +8,20 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AlertRepository extends JpaRepository<Alert, UUID> {
 
-    @EntityGraph(attributePaths = "detection")
+    @EntityGraph(attributePaths = {"detection", "event"})
     List<Alert> findTop100ByOrderByCreatedAtDesc();
 
-    @EntityGraph(attributePaths = "detection")
+    @EntityGraph(attributePaths = {"detection", "event"})
     List<Alert> findTop100ByAcknowledgedAtIsNullOrderByCreatedAtDesc();
 
-    @EntityGraph(attributePaths = "detection")
+    @EntityGraph(attributePaths = {"detection", "event"})
     List<Alert> findByDetection_ImageIdOrderByCreatedAt(UUID imageId);
 
     boolean existsByDetection_IdAndKind(UUID detectionId, Alert.Kind kind);
 
+    boolean existsByEvent_Id(UUID eventId);
+
     @Override
-    @EntityGraph(attributePaths = "detection")
+    @EntityGraph(attributePaths = {"detection", "event"})
     Optional<Alert> findById(UUID id);
 }

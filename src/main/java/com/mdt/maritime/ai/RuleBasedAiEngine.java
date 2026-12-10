@@ -4,6 +4,7 @@ import com.mdt.maritime.ai.RuleBasedDetector.Found;
 import com.mdt.maritime.ai.RuleBasedDetector.Scene;
 import com.mdt.maritime.common.FileStorage;
 import com.mdt.maritime.common.LandMask;
+import com.mdt.maritime.image.Preview;
 import com.mdt.maritime.image.SatelliteImage;
 import com.mdt.maritime.image.Sensor;
 import java.awt.image.BufferedImage;
@@ -17,6 +18,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
@@ -48,6 +50,7 @@ class RuleBasedAiEngine implements AiEngine {
 
     private final FileStorage files;
     private final LandMask land;
+    private final ClipClient clip;
 
     @Override
     public String modelName() {
@@ -61,6 +64,18 @@ class RuleBasedAiEngine implements AiEngine {
 
     @Override
     public List<Finding> search(SatelliteImage image, String text, List<Path> references) {
+        // RemoteCLIP learnt from photos: on wide-area radar every square looked "more like a ship than open sea" and
+        // ships in a busy strait did not stand out, so radar is searched with the radar detectors below
+        Optional<String> model = image.getSensor() == Sensor.SAR ? Optional.empty() : clip.model();
+        if (model.isPresent()) {
+            BufferedImage rgb = Preview.rgb(files.path(image.getStoredPath()), VisualSearch.MAX_SIDE)
+                    .orElseThrow(() -> new IllegalArgumentException("Cannot read this picture format"));
+            List<BufferedImage> examples = references.stream()
+                    .map(p -> Preview.rgb(p, 1024).orElseThrow(() -> new IllegalArgumentException(
+                            "Cannot read the example picture " + p.getFileName())))
+                    .toList();
+            return VisualSearch.run(clip, model.get(), rgb, image, land, analyse(image), text, examples);
+        }
         List<Found> found = analyse(image);
         if (text != null && !text.isBlank()) {
             Set<String> wanted = labelsFor(text);
@@ -95,7 +110,11 @@ class RuleBasedAiEngine implements AiEngine {
     }
 
     private List<Found> analyse(SatelliteImage image) {
-        BufferedImage picture = read(files.path(image.getStoredPath()), MAX_SIDE);
+        return analyse(files.path(image.getStoredPath()), image, land);
+    }
+
+    static List<Found> analyse(Path file, SatelliteImage image, LandMask land) {
+        BufferedImage picture = read(file, MAX_SIDE);
         Scene scene = new Scene(brightness(picture), picture.getWidth(), picture.getHeight(),
                 image.getMinLon(), image.getMinLat(), image.getMaxLon(), image.getMaxLat());
         if (isWideAreaRadar(image, scene)) {
@@ -103,12 +122,21 @@ class RuleBasedAiEngine implements AiEngine {
             found.addAll(RuleBasedDetector.slicks(scene, land));
             return found;
         }
+        if (scene.metresPerPixel() >= SarShipDetector.MIN_PIXEL_M && image.getSensor() == Sensor.EO) {
+            // ships' hulls are often red or green: as bright as the sea on average, but not in their own colour
+            return SpotDetector.optical(new Scene(strongestColour(picture), scene.width(), scene.height(),
+                    scene.minLon(), scene.minLat(), scene.maxLon(), scene.maxLat()), land);
+        }
+        if (scene.metresPerPixel() >= SarShipDetector.MIN_PIXEL_M && image.getSensor() == Sensor.THERMAL) {
+            return SpotDetector.thermal(scene, land);
+        }
         return RuleBasedDetector.find(scene, land);
     }
 
     /**
      * Radar pictures from satellites such as Sentinel-1, with pixels of several metres: ships are found by
-     * comparing each pixel with the sea around it (CFAR). Close-ups and optical pictures use the general rules.
+     * comparing each pixel with the sea around it (CFAR). Wide-area optical and thermal pictures use the same idea in
+     * {@link SpotDetector}; close-ups use the general rules.
      */
     static boolean isWideAreaRadar(SatelliteImage image, Scene scene) {
         return image.getSensor() == Sensor.SAR && scene.metresPerPixel() >= SarShipDetector.MIN_PIXEL_M;
@@ -148,6 +176,23 @@ class RuleBasedAiEngine implements AiEngine {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** One value per pixel: the only band, or the strongest of red, green and blue. */
+    private static float[] strongestColour(BufferedImage img) {
+        Raster r = img.getRaster();
+        int bands = Math.min(3, r.getNumBands());
+        if (bands < 3) {
+            return brightness(img);
+        }
+        float[] out = new float[img.getWidth() * img.getHeight()];
+        for (int b = 0; b < bands; b++) {
+            float[] band = r.getSamples(0, 0, img.getWidth(), img.getHeight(), b, (float[]) null);
+            for (int i = 0; i < out.length; i++) {
+                out[i] = Math.max(out[i], band[i]);
+            }
+        }
+        return out;
     }
 
     /** One brightness value per pixel: the only band, or the average of red, green and blue. */

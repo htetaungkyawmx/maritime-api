@@ -1,0 +1,8 @@
+target
+data
+ai-service
+.git
+.idea
+*.iml
+.env
+.env.*

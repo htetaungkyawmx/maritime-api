@@ -19,12 +19,20 @@ public interface AiEngine {
     /** Finds a specific object from a text description, reference images, or both. */
     List<Finding> search(SatelliteImage image, String text, List<Path> references);
 
-    /** @param outline the shape found, as [lon, lat] corners of a closed ring; null when there is none */
+    /**
+     * @param outline the shape found, as [lon, lat] corners of a closed ring; null when there is none
+     * @param model   the model that found it, when not the engine's own {@link #modelName()}; null otherwise
+     */
     record Finding(String label, double confidence, double lat, double lon, Explanation explanation,
-                   List<List<Double>> outline) {
+                   List<List<Double>> outline, String model) {
+
+        public Finding(String label, double confidence, double lat, double lon, Explanation explanation,
+                       List<List<Double>> outline) {
+            this(label, confidence, lat, lon, explanation, outline, null);
+        }
 
         public Finding(String label, double confidence, double lat, double lon, Explanation explanation) {
-            this(label, confidence, lat, lon, explanation, null);
+            this(label, confidence, lat, lon, explanation, null, null);
         }
     }
 }

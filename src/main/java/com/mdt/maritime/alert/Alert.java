@@ -1,6 +1,7 @@
 package com.mdt.maritime.alert;
 
 import com.mdt.maritime.detection.Detection;
+import com.mdt.maritime.vessel.VesselEvent;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -21,14 +22,21 @@ public class Alert {
 
     public enum Severity { HIGH, MEDIUM }
 
-    /** HAZARD: something found in the water. DARK_VESSEL: a ship that does not report itself over AIS. */
-    public enum Kind { HAZARD, DARK_VESSEL }
+    /**
+     * HAZARD: something found in the water. DARK_VESSEL: a ship that does not report itself over AIS. SUSPICIOUS:
+     * behaviour in a ship's AIS track worth a second look.
+     */
+    public enum Kind { HAZARD, DARK_VESSEL, SUSPICIOUS }
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
-    @ManyToOne(optional = false)
+    /** What was seen in a picture; null for SUSPICIOUS alerts. */
+    @ManyToOne
     private Detection detection;
+    /** The behaviour, for SUSPICIOUS alerts; else null. */
+    @ManyToOne
+    private VesselEvent event;
     @Enumerated(EnumType.STRING)
     private Severity severity;
     @Enumerated(EnumType.STRING)
@@ -46,6 +54,14 @@ public class Alert {
         this.detection = detection;
         this.severity = severity;
         this.kind = kind;
+        this.message = message;
+        this.createdAt = Instant.now();
+    }
+
+    Alert(VesselEvent event, Severity severity, String message) {
+        this.event = event;
+        this.severity = severity;
+        this.kind = Kind.SUSPICIOUS;
         this.message = message;
         this.createdAt = Instant.now();
     }

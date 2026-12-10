@@ -10,3 +10,8 @@ data/
 *.pem
 *.key
 *.log
+
+# RemoteCLIP helper: its Python environment and the 600 MB model are downloaded, never committed
+ai-service/.venv/
+ai-service/models/
+__pycache__/

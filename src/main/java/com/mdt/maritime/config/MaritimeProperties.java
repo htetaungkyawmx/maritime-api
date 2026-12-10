@@ -14,7 +14,15 @@ public record MaritimeProperties(
         Duration mockDelay,
         Weather weather,
         Sentinel sentinel,
-        DanishAis danishAis) {
+        DanishAis danishAis,
+        Clip clip) {
+
+    /**
+     * The RemoteCLIP helper in ai-service/, which turns text and pictures into vectors for the search. When it is
+     * off or not running, the search falls back to matching words to the labels the rules know.
+     */
+    public record Clip(boolean enabled, String url) {
+    }
 
     /** Where drift predictions look up wind and current. */
     public record Weather(boolean enabled, String forecastUrl, String marineUrl, String apiKey) {

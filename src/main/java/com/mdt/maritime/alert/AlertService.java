@@ -4,6 +4,8 @@ import com.mdt.maritime.ais.DarkVesselFound;
 import com.mdt.maritime.config.MaritimeProperties;
 import com.mdt.maritime.detection.Detection;
 import com.mdt.maritime.detection.DetectionSaved;
+import com.mdt.maritime.vessel.SuspiciousBehaviour;
+import com.mdt.maritime.vessel.VesselEvent;
 import java.util.Locale;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +36,18 @@ class AlertService {
         String message = String.format(Locale.ROOT, "%s detected at %.4f, %.4f (%.0f%% confidence)",
                 d.getLabel(), d.getLat(), d.getLon(), d.getConfidence() * 100);
         Alert saved = alerts.save(new Alert(d, severity, message));
+        events.publishEvent(new AlertRaised(AlertResponse.from(saved)));
+    }
+
+    @EventListener
+    void onSuspicious(SuspiciousBehaviour found) {
+        VesselEvent e = found.event();
+        if (e.getConfidence() < props.alertMinConfidence() || alerts.existsByEvent_Id(e.getId())) {
+            return;
+        }
+        String message = String.format(Locale.ROOT, "%s: %s%s, MMSI %d (%.0f%% confidence)", e.kindInWords(),
+                e.getExplanation().summary(), e.getName() == null ? "" : " — " + e.getName(), e.getMmsi(), e.getConfidence() * 100);
+        Alert saved = alerts.save(new Alert(e, Alert.Severity.MEDIUM, message));
         events.publishEvent(new AlertRaised(AlertResponse.from(saved)));
     }
 

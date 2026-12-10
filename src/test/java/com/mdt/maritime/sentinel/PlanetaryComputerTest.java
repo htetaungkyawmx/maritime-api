@@ -90,7 +90,7 @@ class PlanetaryComputerTest {
     @Test
     void refusesNamesThatAreNotPictureNamesAndExplainsUpstreamFailures() {
         assertThatThrownBy(() -> pc.scene("../../secrets")).isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("Not a Sentinel-1 picture name");
+                .hasMessageContaining("Not a picture name");
         server.expect(requestTo(STAC + "/collections/sentinel-1-rtc/items/" + ID)).andRespond(withResourceNotFound());
         assertThatThrownBy(() -> pc.scene(ID)).isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("HTTP 404");
